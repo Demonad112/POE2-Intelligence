@@ -72,3 +72,40 @@ export function buildSnapshotSummary(label: string, notes: string, decoded: Deco
     energyShield: Math.round(calc.snapshot.stats.EnergyShield ?? 0),
   };
 }
+
+export interface EngineSettings {
+  mode: 'browser-wasm' | 'auto' | 'remote-native';
+  endpoint: string;
+  token: string;
+}
+
+const ENGINE_SETTINGS_KEY = 'poe2_intelligence_engine_settings_v1';
+
+export function loadEngineSettings(): EngineSettings {
+  try {
+    const raw = localStorage.getItem(ENGINE_SETTINGS_KEY);
+    if (!raw) return { mode: 'browser-wasm', endpoint: '', token: '' };
+    const p = JSON.parse(raw);
+    return {
+      mode: p.mode === 'remote-native' || p.mode === 'auto' ? p.mode : 'browser-wasm',
+      endpoint: String(p.endpoint ?? ''),
+      token: String(p.token ?? ''),
+    };
+  } catch {
+    return { mode: 'browser-wasm', endpoint: '', token: '' };
+  }
+}
+
+export function saveEngineSettings(settings: EngineSettings): void {
+  localStorage.setItem(ENGINE_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+let cachedTreeData: Promise<any> | null = null;
+export function loadPassiveTreeGraph(): Promise<any> {
+  if (!cachedTreeData) {
+    cachedTreeData = fetch('/pob-calc/data/passive-tree.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  }
+  return cachedTreeData;
+}

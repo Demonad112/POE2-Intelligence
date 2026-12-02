@@ -1,0 +1,22 @@
+{
+  "name": "@poe2-intel/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "poe2-intel-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@poe2-intel/analyzer": "*",
+    "@poe2-intel/core": "*",
+    "@poe2-intel/engine": "*",
+    "zod": "^3.24.2"
+  }
+}

@@ -5,16 +5,23 @@ import {
   Download,
   FlaskConical,
   FolderArchive,
+  GitBranch,
   GraduationCap,
   LayoutDashboard,
   Search,
+  Settings2,
   ShieldCheck,
   Terminal,
   Upload,
   Wand2,
 } from 'lucide-react';
 import { decodePobBuild, type CalcResult, type DecodedBuild, type ViewMode } from '@poe2-intel/core';
-import { BrowserWasmEngine, type EngineProgress } from '@poe2-intel/engine';
+import {
+  BrowserWasmEngine,
+  EngineRouter,
+  RemoteNativeEngine,
+  type EngineProgress,
+} from '@poe2-intel/engine';
 import { analyzeBuild, exportReportMarkdown } from '@poe2-intel/analyzer';
 import { ImportHub } from './components/ImportHub.tsx';
 import { OverviewTab } from './components/OverviewTab.tsx';
@@ -22,15 +29,30 @@ import { AuditorTab } from './components/AuditorTab.tsx';
 import { InspectorTab } from './components/InspectorTab.tsx';
 import { ScenarioLabTab } from './components/ScenarioLabTab.tsx';
 import { RecommenderTab } from './components/RecommenderTab.tsx';
+import { PassiveOptimizerTab } from './components/PassiveOptimizerTab.tsx';
 import { LibraryDiffTab } from './components/LibraryDiffTab.tsx';
-import { loadPobDataTables } from './lib/storage.ts';
+import { EngineSettingsModal } from './components/EngineSettingsModal.tsx';
+import {
+  loadEngineSettings,
+  loadPobDataTables,
+  saveEngineSettings,
+  type EngineSettings,
+} from './lib/storage.ts';
 
-type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'scenarios' | 'recommender' | 'library';
+type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'passives' | 'scenarios' | 'recommender' | 'library';
 
 export const App: React.FC = () => {
-  const engineRef = useRef<BrowserWasmEngine | null>(null);
-  if (!engineRef.current) {
-    engineRef.current = new BrowserWasmEngine({ baseUrl: '/pob-calc/' });
+  const [engineSettings, setEngineSettings] = useState<EngineSettings>(() => loadEngineSettings());
+  const [showEngineModal, setShowEngineModal] = useState(false);
+
+  const routerRef = useRef<EngineRouter | null>(null);
+  if (!routerRef.current) {
+    const local = new BrowserWasmEngine({ baseUrl: '/pob-calc/' });
+    const remote =
+      engineSettings.endpoint && engineSettings.mode !== 'browser-wasm'
+        ? new RemoteNativeEngine({ endpoint: engineSettings.endpoint, token: engineSettings.token })
+        : null;
+    routerRef.current = new EngineRouter({ local, remote, mode: engineSettings.mode });
   }
 
   const [mode, setMode] = useState<ViewMode>('beginner');
@@ -51,6 +73,16 @@ export const App: React.FC = () => {
     return analyzeBuild(decoded.model, calc);
   }, [decoded, calc]);
 
+  const handleSaveEngineSettings = (next: EngineSettings) => {
+    setEngineSettings(next);
+    saveEngineSettings(next);
+    const remote =
+      next.endpoint && next.mode !== 'browser-wasm'
+        ? new RemoteNativeEngine({ endpoint: next.endpoint, token: next.token })
+        : null;
+    routerRef.current?.configure({ remote, mode: next.mode });
+  };
+
   const handleImport = async (rawInput: string, label?: string) => {
     setBusy(true);
     setError(null);
@@ -59,14 +91,14 @@ export const App: React.FC = () => {
       setGemTable(tables.gemTable);
 
       const dec = await decodePobBuild(rawInput, tables);
-      const engine = engineRef.current!;
+      const engine = routerRef.current!;
 
       if (!engineReady) {
         await engine.init({ onProgress: (p) => setProgress(p) });
         setEngineReady(true);
       }
 
-      setProgress({ phase: 'calculating', message: 'Running live PoB2 WASM calculation...' });
+      setProgress({ phase: 'calculating', message: 'Running live PoB2 calculation...' });
       const res = await engine.calc(dec.xml, {
         autoConfig: autoConfig ? 'suggest' : false,
         export: false,
@@ -104,14 +136,21 @@ export const App: React.FC = () => {
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'auditor', label: 'Auditor & Bosses', icon: <ShieldCheck className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'inspector', label: 'Inspector', icon: <Search className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'passives', label: 'Passive Optimizer', icon: <GitBranch className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'scenarios', label: 'Scenario Lab', icon: <FlaskConical className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'recommender', label: 'Recommended Code', icon: <Wand2 className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'library', label: 'Library & Diff', icon: <FolderArchive className="h-3.5 w-3.5" /> },
   ];
 
+  const engineBadge =
+    engineSettings.mode === 'browser-wasm'
+      ? 'PoB2 v0.23.1 WASM'
+      : engineSettings.mode === 'auto'
+        ? 'Hybrid WASM + Render'
+        : 'Render Worker';
+
   return (
     <div className="min-h-screen bg-graphite-950 text-slate-100">
-      {/* Top Command Bar */}
       <header className="sticky top-0 z-30 border-b border-graphite-800 bg-graphite-950/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
@@ -121,9 +160,15 @@ export const App: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-bold tracking-wide text-slate-100 sm:text-base">POE2 INTELLIGENCE</h1>
-                <span className="hidden rounded border border-graphite-700 bg-graphite-900 px-1.5 py-0.5 font-mono text-[10px] text-brass-300 sm:inline">
-                  PoB2 v0.23.1 WASM
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowEngineModal(true)}
+                  className="inline-flex items-center gap-1 rounded border border-graphite-700 bg-graphite-900 px-2 py-0.5 font-mono text-[10px] text-brass-300 transition hover:border-brass-500/60"
+                  title="Configure Browser WASM vs Render Worker"
+                >
+                  <Settings2 className="h-3 w-3" />
+                  {engineBadge}
+                </button>
               </div>
               <div className="text-[11px] text-slate-400">
                 {buildLabel ? `Active: ${buildLabel}` : 'Local-First Build Analyzer & Scenario Studio'}
@@ -131,7 +176,6 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Beginner <-> Pro Toggle Switch */}
           <div className="flex items-center gap-2.5">
             <div
               role="group"
@@ -173,7 +217,6 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Navigation Strip */}
         <div className="mx-auto max-w-7xl overflow-x-auto px-4 pb-2">
           <nav className="flex items-center gap-1.5">
             {navItems.map((item) => {
@@ -198,15 +241,13 @@ export const App: React.FC = () => {
           </nav>
         </div>
 
-        {/* Progress Banner */}
         {busy && (
           <div className="border-t border-brass-500/30 bg-brass-500/10 px-4 py-2 text-center font-mono text-xs text-brass-200">
-            {progress?.message || `PoB2 WASM Engine: ${progress?.phase ?? 'working'}...`}
+            {progress?.message || `PoB2 Engine: ${progress?.phase ?? 'working'}...`}
           </div>
         )}
       </header>
 
-      {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 py-6">
         {tab === 'import' && (
           <ImportHub
@@ -220,23 +261,26 @@ export const App: React.FC = () => {
         )}
 
         {tab === 'overview' && report && calc && (
-          <OverviewTab
-            report={report}
-            calc={calc}
-            mode={mode}
-            onJumpTab={(t) => setTab(t)}
-          />
+          <OverviewTab report={report} calc={calc} mode={mode} onJumpTab={(t) => setTab(t)} />
         )}
 
         {tab === 'auditor' && report && <AuditorTab report={report} mode={mode} />}
 
-        {tab === 'inspector' && decoded && calc && (
-          <InspectorTab decoded={decoded} calc={calc} mode={mode} />
+        {tab === 'inspector' && decoded && calc && <InspectorTab decoded={decoded} calc={calc} mode={mode} />}
+
+        {tab === 'passives' && decoded && calc && (
+          <PassiveOptimizerTab
+            engine={routerRef.current!}
+            decoded={decoded}
+            baseCalc={calc}
+            mode={mode}
+            onLoadCode={(code, lbl) => void handleImport(code, lbl)}
+          />
         )}
 
         {tab === 'scenarios' && decoded && calc && (
           <ScenarioLabTab
-            engine={engineRef.current!}
+            engine={routerRef.current!}
             decoded={decoded}
             baseCalc={calc}
             gemTable={gemTable}
@@ -246,7 +290,7 @@ export const App: React.FC = () => {
 
         {tab === 'recommender' && decoded && calc && (
           <RecommenderTab
-            engine={engineRef.current!}
+            engine={routerRef.current!}
             decoded={decoded}
             baseCalc={calc}
             gemTable={gemTable}
@@ -265,16 +309,25 @@ export const App: React.FC = () => {
         )}
       </main>
 
+      {showEngineModal && (
+        <EngineSettingsModal
+          settings={engineSettings}
+          fallbackReason={routerRef.current?.lastFallbackReason ?? null}
+          onSave={handleSaveEngineSettings}
+          onClose={() => setShowEngineModal(false)}
+        />
+      )}
+
       <footer className="mt-10 border-t border-graphite-800/80 py-5 text-center text-xs text-slate-500">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-3 px-4">
           <span className="inline-flex items-center gap-1">
             <BookOpen className="h-3.5 w-3.5 text-brass-500" />
-            POE2 Intelligence
+            POE2 Intelligence v0.2.0
           </span>
           <span>•</span>
-          <span>Powered by pinned PoB2 v0.23.1 WASM (disco-pob-calc)</span>
+          <span>Pinned PoB2 v0.23.1 WASM + Optional Render Hybrid</span>
           <span>•</span>
-          <span>100% Local Browser Processing — Ready for Cloudflare Pages</span>
+          <span>Cloudflare Pages + MCP Server</span>
         </div>
       </footer>
     </div>

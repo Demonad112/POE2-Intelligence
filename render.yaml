@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: poe2-intelligence-calc-worker
+    runtime: docker
+    dockerfilePath: ./services/calc-worker/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://poe2-intelligence.pages.dev,http://localhost:5173
+      - key: WORKER_API_TOKEN
+        generateValue: true

@@ -1,19 +1,20 @@
 {
   "name": "poe2-intelligence",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Unified Path of Exile 2 build intelligence platform powered by real PoB2 WebAssembly calculations, Beginner/Pro diagnostics, scenario simulation, and recommended PoB2 code generation.",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "services/*"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @poe2-intel/web",
     "build:packages": "npm run build --workspace @poe2-intel/core && npm run build --workspace @poe2-intel/engine && npm run build --workspace @poe2-intel/analyzer",
-    "build": "npm run build:packages && npm run build --workspace @poe2-intel/web",
+    "build": "npm run build:packages && npm run build --workspace @poe2-intel/calc-worker && npm run build --workspace @poe2-intel/mcp && npm run build --workspace @poe2-intel/web",
     "typecheck": "npm run build:packages && npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspace @poe2-intel/core && npm run test --workspace @poe2-intel/engine && npm run test --workspace @poe2-intel/analyzer",
+    "test": "npm run test --workspace @poe2-intel/core && npm run test --workspace @poe2-intel/engine && npm run test --workspace @poe2-intel/analyzer && npm run test --workspace @poe2-intel/calc-worker && npm run test --workspace @poe2-intel/mcp",
     "preview": "npm run preview --workspace @poe2-intel/web"
   },
   "devDependencies": {

@@ -306,3 +306,47 @@ export function editBuildXml(
 ): string {
   return editBuild(xml, edits, options);
 }
+
+export interface TreeEditRequest {
+  allocate?: number[];
+  deallocate?: number[];
+}
+
+/**
+ * Lossless string-splice mutation of the active <Spec nodes="..."> attribute inside <Tree>.
+ * Preserves all other XML attributes, sockets, masteries, and formatting byte-for-byte.
+ */
+export function editTreeNodesXml(xml: string, edit: TreeEditRequest): string {
+  if (typeof xml !== 'string' || !xml.includes('<PathOfBuilding2')) {
+    throw new EditError('Not a PathOfBuilding2 document.');
+  }
+  const treeMatch = xml.match(/<Tree\b[^>]*>[\s\S]*?<\/Tree>/);
+  if (!treeMatch || treeMatch.index === undefined) {
+    throw new EditError('Build XML does not contain a <Tree> block.');
+  }
+  const treeBlock = treeMatch[0];
+  const activeSpecAttr = treeBlock.match(/<Tree\b[^>]*\bactiveSpec="(\d+)"/);
+  const targetSpecIdx = Math.max(0, Number(activeSpecAttr?.[1] ?? 1) - 1);
+
+  const specMatches = [...treeBlock.matchAll(/<Spec\b[^>]*\bnodes="([^"]*)"[^>]*>/g)];
+  const chosen = specMatches[targetSpecIdx] ?? specMatches[0];
+  if (!chosen || chosen.index === undefined) {
+    throw new EditError('Active <Spec> with nodes="..." attribute not found.');
+  }
+
+  const currentNodes = chosen[1]
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const nodeSet = new Set<number>(currentNodes);
+  for (const id of edit.deallocate ?? []) nodeSet.delete(id);
+  for (const id of edit.allocate ?? []) {
+    if (Number.isFinite(id) && id > 0) nodeSet.add(id);
+  }
+
+  const nextNodesStr = [...nodeSet].join(',');
+  const updatedSpecTag = chosen[0].replace(/\bnodes="[^"]*"/, `nodes="${nextNodesStr}"`);
+  const absStart = treeMatch.index + chosen.index;
+  const absEnd = absStart + chosen[0].length;
+  return xml.slice(0, absStart) + updatedSpecTag + xml.slice(absEnd);
+}
