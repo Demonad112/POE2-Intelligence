@@ -7,3 +7,4 @@ export * from './scenarios.js';
 export * from './recommender.js';
 export * from './diff.js';
 export * from './passive-optimizer.js';
+export * from './trade-roi.js';

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0] - 2026-12-02 (Stage 3)
+### Added
+- **Live Trade Pricing & DPS-per-Divine Upgrade ROI Engine (`packages/analyzer/src/trade-roi.ts`)**: Auto-generates targeted PoE2 trade search queries from Build Auditor bottlenecks, normalizes prices strictly from live Divine/Exalted/Chaos exchange rates, converts PoE2 clipboard & Trade API listings to PoB2 item text, splices candidates into target slots via lossless `swapSlotItemXml` (`@poe2-intel/core`), computes real PoB2 WASM `dpsPerDivine`, `ehpPerDivine`, and `lowestMaxHitDelta`, flags broken resists/attributes/Spirit, and generates round-trip verified PoB2 share codes with Beginner & Pro ROI summaries.
+- **Cloudflare Pages Functions + KV Caching (`apps/web/functions/api/trade/`)**:
+  - `GET /api/trade/leagues`: Live active PoE2 leagues + Divine/Exalted/Chaos exchange rates (`poe2scout.com` / `poe.ninja`) with 600s `TRADE_CACHE` KV caching and `fetchedAt` timestamp.
+  - `POST /api/trade/search`: Rate-limit-aware PoE2 Trade2 search & fetch proxy respecting `X-Rate-Limit-*` / `Retry-After` headers, 180s KV caching, strict input validation, and non-persisted `X-PoE-Session-Id` header pass-through.
+  - Updated `wrangler.toml` and `HANDOFF.md` with exact `TRADE_CACHE` KV setup instructions.
+- **Web App UI (`apps/web/src/components/TradeRoiTab.tsx`)**: Added responsive **Trade & Upgrade ROI** tab (dark graphite-and-brass, Beginner ↔ Pro aware) with League/Slot/Budget/Goal controls, live rate banner, optional in-memory `POESESSID` pass-through, **Paste Trade Item Text** offline fallback tester, and ROI results table with Copy PoB2 Code, Inspect, Whisper, and Trade links.
+- **MCP Tool Extension (`apps/mcp`)**: Added 8th tool `poe2_evaluate_trade_candidates` backed by the exact same `trade-roi.ts` contract.
+- **Verification Suite (`packages/analyzer/test/trade-roi.test.ts`)**: Added Vitest unit + real PoB2 v0.23.1 WASM integration tests (16/16 total tests passing across all workspaces).
+
 ## [0.2.0] - 2026-12-02 (Stage 2)
 ### Added
 - **Passive Tree XML Mutation & Next-Point Optimizer**: Vendored MIT `passive-tree.json` (0.5, 4,975 nodes / 5,887 edges), added lossless `editTreeNodesXml` in `@poe2-intel/core`, `findReachablePassives` & `rankNextPassiveNodes` in `@poe2-intel/analyzer`, and the interactive **Passive Optimizer** tab in `apps/web`.

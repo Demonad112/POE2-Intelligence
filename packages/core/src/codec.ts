@@ -350,3 +350,87 @@ export function editTreeNodesXml(xml: string, edit: TreeEditRequest): string {
   const absEnd = absStart + chosen[0].length;
   return xml.slice(0, absStart) + updatedSpecTag + xml.slice(absEnd);
 }
+
+function escapeXmlText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Losslessly replace or equip a PoB2 item text in a target equipment slot (e.g. "Ring 1", "Weapon 1").
+ * If the slot already references an existing <Item id="...">, delegates to editBuildXml's setItem
+ * (dropping stale <ModRange> tags). If the slot is empty (itemId="0") or missing, allocates a new
+ * <Item id="nextId"> and points the active <ItemSet>'s <Slot name="..."> at it.
+ */
+export function swapSlotItemXml(xml: string, slotName: string, itemText: string): string {
+  if (typeof xml !== 'string' || !xml.includes('<PathOfBuilding2')) {
+    throw new EditError('Not a PathOfBuilding2 document.');
+  }
+  const cleanText = itemText.replace(/\r/g, '').trim();
+  if (!cleanText) {
+    throw new EditError('Item text cannot be empty.');
+  }
+
+  const itemsMatch = xml.match(/<Items\b([^>]*)>([\s\S]*?)<\/Items>/);
+  if (!itemsMatch || itemsMatch.index === undefined) {
+    throw new EditError('Build XML does not contain an <Items> block.');
+  }
+  const itemsBlock = itemsMatch[0];
+  const activeSetId = itemsMatch[1].match(/activeItemSet="([^"]+)"/)?.[1];
+
+  const itemSetMatches = [...itemsBlock.matchAll(/<ItemSet\b([^>]*)>[\s\S]*?<\/ItemSet>/g)];
+  const activeSetMatch =
+    (activeSetId
+      ? itemSetMatches.find((m) => m[1].match(/\bid="([^"]+)"/)?.[1] === activeSetId)
+      : undefined) ?? itemSetMatches[0];
+
+  const searchRegion = activeSetMatch ? activeSetMatch[0] : itemsBlock;
+  const regionOffset = itemsMatch.index + (activeSetMatch?.index ?? 0);
+
+  const slotRe = new RegExp(
+    `<Slot\\b[^>]*\\bname="${escapeRegExp(slotName)}"[^>]*\\bitemId="(\\d+)"[^>]*\\/?>`
+  );
+  const slotMatch = searchRegion.match(slotRe);
+  const existingItemId = slotMatch ? Number(slotMatch[1]) : 0;
+
+  if (existingItemId > 0) {
+    const itemExistsRe = new RegExp(`<Item\\b[^>]*\\bid="${existingItemId}"[^>]*>`);
+    if (itemExistsRe.test(itemsBlock)) {
+      return editBuildXml(xml, [{ op: 'setItem', itemId: existingItemId, text: cleanText, ranges: [] }]);
+    }
+  }
+
+  let maxId = 0;
+  for (const m of itemsBlock.matchAll(/<Item\b[^>]*\bid="(\d+)"/g)) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > maxId) maxId = n;
+  }
+  const nextId = maxId + 1;
+
+  const newItemXml = `\t\t<Item id="${nextId}">\n${escapeXmlText(cleanText)}\n\t\t</Item>\n`;
+
+  let nextXml = xml;
+  if (slotMatch && slotMatch.index !== undefined) {
+    const absSlotStart = regionOffset + slotMatch.index;
+    const absSlotEnd = absSlotStart + slotMatch[0].length;
+    const updatedSlot = slotMatch[0].replace(/\bitemId="\d+"/, `itemId="${nextId}"`);
+    nextXml = nextXml.slice(0, absSlotStart) + updatedSlot + nextXml.slice(absSlotEnd);
+  } else if (activeSetMatch && activeSetMatch.index !== undefined) {
+    const closeSetIdx = regionOffset + activeSetMatch[0].lastIndexOf('</ItemSet>');
+    const slotTag = `\t\t\t<Slot name="${escapeXmlText(slotName)}" itemPbURL="" itemId="${nextId}"/>\n`;
+    nextXml = nextXml.slice(0, closeSetIdx) + slotTag + nextXml.slice(closeSetIdx);
+  } else {
+    const closeItemsIdx = itemsMatch.index + itemsBlock.lastIndexOf('</Items>');
+    const slotTag = `\t\t\t<Slot name="${escapeXmlText(slotName)}" itemPbURL="" itemId="${nextId}"/>\n`;
+    nextXml = nextXml.slice(0, closeItemsIdx) + slotTag + nextXml.slice(closeItemsIdx);
+  }
+
+  const firstItemSetIdx = nextXml.indexOf('<ItemSet', itemsMatch.index);
+  const itemsCloseIdx = nextXml.indexOf('</Items>', itemsMatch.index);
+  const insertAt = firstItemSetIdx !== -1 && firstItemSetIdx < itemsCloseIdx ? firstItemSetIdx : itemsCloseIdx;
+  nextXml = nextXml.slice(0, insertAt) + newItemXml + nextXml.slice(insertAt);
+  return nextXml;
+}

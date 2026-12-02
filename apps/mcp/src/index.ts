@@ -20,6 +20,11 @@ import {
   generateRecommendedBuild,
   rankNextPassiveNodes,
   runScenario,
+  evaluateTradeCandidates,
+  parsePastedTradeItem,
+  type CurrencyRates,
+  type TradeCandidateInput,
+  type TradeRoiGoal,
 } from '@poe2-intel/analyzer';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -50,7 +55,7 @@ async function getEngine(): Promise<NodeWasmEngine> {
 
 const server = new McpServer({
   name: 'poe2-intelligence',
-  version: '0.1.0',
+  version: '0.3.0',
 });
 
 server.tool(
@@ -292,6 +297,162 @@ server.tool(
     const code = await encodePobXml(mutatedXml);
     return {
       content: [{ type: 'text', text: JSON.stringify({ code, allocate, deallocate }, null, 2) }],
+    };
+  }
+);
+
+
+server.tool(
+  'poe2_evaluate_trade_candidates',
+  'Evaluate real or pasted PoE2 trade item candidates inside the authoritative PoB2 v0.23.1 WASM engine by splicing each item into the target slot, ranking by measured DPS/EHP per Divine, flagging broken resists/attributes/Spirit, and returning a round-trip verified PoB2 share code.',
+  {
+    codeOrXml: z.string().min(10).describe('Base PoB2 share code or <PathOfBuilding2> XML'),
+    slot: z.string().min(2).describe('Target PoB2 equipment slot, e.g. "Ring 1", "Ring 2", "Weapon 1", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Belt"'),
+    goal: z.enum(['dps-per-divine', 'ehp-per-divine', 'fix-bottleneck']).default('dps-per-divine'),
+    mode: z.enum(['beginner', 'pro']).default('pro'),
+    autoConfig: z.boolean().default(false),
+    rates: z.object({
+      league: z.string().min(1),
+      fetchedAt: z.string().min(1),
+      source: z.string().default('live-feed'),
+      divineInExalts: z.number().positive(),
+      divineInChaos: z.number().positive(),
+      exaltedInChaos: z.number().positive(),
+      mirrorInDivines: z.number().positive().optional(),
+    }).describe('Live league currency exchange rates (never fabricated)'),
+    candidates: z.array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string().optional(),
+        baseType: z.string().optional(),
+        rarity: z.string().optional(),
+        itemLevel: z.number().int().optional(),
+        corrupted: z.boolean().optional(),
+        rawItemText: z.string().optional(),
+        implicitMods: z.array(z.string()).optional(),
+        explicitMods: z.array(z.string()).optional(),
+        enchantMods: z.array(z.string()).optional(),
+        fracturedMods: z.array(z.string()).optional(),
+        whisper: z.string().optional(),
+        listingUrl: z.string().optional(),
+        seller: z.string().optional(),
+        price: z.object({
+          amount: z.number().positive(),
+          currency: z.string().min(1),
+        }),
+      })
+    ).min(1).max(15),
+  },
+  async ({ codeOrXml, slot, goal, mode, autoConfig, rates, candidates }) => {
+    const decoded = await decodePobBuild(codeOrXml);
+    const engine = await getEngine();
+    const baseCalc = await engine.calc(decoded.xml, {
+      autoConfig: autoConfig ? 'apply' : false,
+      export: false,
+    });
+
+    const normalizedCandidates: TradeCandidateInput[] = candidates.map((c, idx) => {
+      const id = c.id ?? `cand-${idx + 1}`;
+      if (c.rawItemText && !c.name && !c.baseType) {
+        return {
+          ...parsePastedTradeItem(c.rawItemText, c.price, id),
+          whisper: c.whisper,
+          listingUrl: c.listingUrl,
+          seller: c.seller,
+        };
+      }
+      return {
+        id,
+        name: c.name,
+        baseType: c.baseType,
+        rarity: c.rarity,
+        itemLevel: c.itemLevel,
+        corrupted: c.corrupted,
+        rawItemText: c.rawItemText,
+        implicitMods: c.implicitMods,
+        explicitMods: c.explicitMods,
+        enchantMods: c.enchantMods,
+        fracturedMods: c.fracturedMods,
+        whisper: c.whisper,
+        listingUrl: c.listingUrl,
+        seller: c.seller,
+        price: c.price,
+      };
+    });
+
+    const result = await evaluateTradeCandidates(
+      engine,
+      decoded.xml,
+      decoded.model,
+      baseCalc,
+      normalizedCandidates,
+      {
+        slot,
+        goal: goal as TradeRoiGoal,
+        rates: rates as CurrencyRates,
+        autoConfig: autoConfig ? 'apply' : false,
+      }
+    );
+
+    const view = mode as ViewMode;
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(
+            {
+              slot: result.slot,
+              goal: result.goal,
+              rates: result.rates,
+              baselineDps: result.baselineDps,
+              baselineEhp: result.baselineEhp,
+              baselineLowestMaxHit: result.baselineLowestMaxHit,
+              summary: result.summary[view],
+              winner: result.winner
+                ? {
+                    rank: result.winner.rank,
+                    name: result.winner.name,
+                    price: result.winner.price,
+                    dpsDelta: result.winner.dpsDelta,
+                    dpsDeltaPct: result.winner.dpsDeltaPct,
+                    dpsPerDivine: result.winner.dpsPerDivine,
+                    ehpDelta: result.winner.ehpDelta,
+                    ehpDeltaPct: result.winner.ehpDeltaPct,
+                    ehpPerDivine: result.winner.ehpPerDivine,
+                    lowestMaxHitDelta: result.winner.lowestMaxHitDelta,
+                    breaksConstraints: result.winner.breaksConstraints,
+                    constraintWarnings: result.winner.constraintWarnings.map((w) => w.message[view]),
+                    roundTripVerified: result.winner.roundTripVerified,
+                    explanation: result.winner.explanation[view],
+                    whisper: result.winner.whisper,
+                    listingUrl: result.winner.listingUrl,
+                    upgradedCode: result.winner.upgradedCode,
+                  }
+                : null,
+              candidates: result.candidates.map((c) => ({
+                rank: c.rank,
+                id: c.id,
+                name: c.name,
+                price: c.price,
+                dpsDelta: c.dpsDelta,
+                dpsDeltaPct: c.dpsDeltaPct,
+                dpsPerDivine: c.dpsPerDivine,
+                ehpDelta: c.ehpDelta,
+                ehpDeltaPct: c.ehpDeltaPct,
+                ehpPerDivine: c.ehpPerDivine,
+                lowestMaxHitDelta: c.lowestMaxHitDelta,
+                breaksConstraints: c.breaksConstraints,
+                constraintWarnings: c.constraintWarnings.map((w) => w.message[view]),
+                explanation: c.explanation[view],
+                listingUrl: c.listingUrl,
+                upgradedCode: c.upgradedCode,
+              })),
+            },
+            null,
+            2
+          ),
+        },
+      ],
     };
   }
 );

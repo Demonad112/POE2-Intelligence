@@ -1,6 +1,6 @@
 {
   "name": "poe2-intelligence",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Unified Path of Exile 2 build intelligence platform powered by real PoB2 WebAssembly calculations, Beginner/Pro diagnostics, scenario simulation, and recommended PoB2 code generation.",

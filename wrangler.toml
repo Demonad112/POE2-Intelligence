@@ -1,3 +1,15 @@
 name = "poe2-intelligence"
 compatibility_date = "2026-12-01"
 pages_build_output_dir = "apps/web/dist"
+
+# Optional Cloudflare KV Namespace for Stage 3 Trade API & League Exchange Rate Caching.
+# Setup steps:
+#   1. Run: npx wrangler kv namespace create TRADE_CACHE
+#   2. Uncomment the block below and paste your returned `id` (or bind `TRADE_CACHE` in
+#      Cloudflare Pages Dashboard -> Settings -> Functions -> KV namespace bindings).
+#   Note: /api/trade/leagues and /api/trade/search gracefully fall back to Cloudflare Edge Cache
+#   if TRADE_CACHE is not yet bound.
+#
+# [[kv_namespaces]]
+# binding = "TRADE_CACHE"
+# id = "YOUR_KV_NAMESPACE_ID"

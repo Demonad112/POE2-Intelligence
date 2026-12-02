@@ -8,7 +8,7 @@ const MCP_ENTRY = resolve(import.meta.dirname, '../dist/index.js');
 const FIXTURES = resolve(import.meta.dirname, '../../../fixtures/public');
 
 describe('@poe2-intel/mcp stdio server integration', () => {
-  it('lists all 7 tools and executes poe2_audit_build over real stdio transport', async () => {
+  it('lists all 8 tools and executes poe2_audit_build over real stdio transport', async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [MCP_ENTRY],
@@ -26,6 +26,7 @@ describe('@poe2-intel/mcp stdio server integration', () => {
       expect(names).toContain('poe2_generate_recommended_code');
       expect(names).toContain('poe2_rank_next_passives');
       expect(names).toContain('poe2_export_with_tree');
+      expect(names).toContain('poe2_evaluate_trade_candidates');
 
       const code = readFileSync(resolve(FIXTURES, 'monk-configured.code.txt'), 'utf8');
       const res: any = await client.callTool({

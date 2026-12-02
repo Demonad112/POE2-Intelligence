@@ -190,7 +190,7 @@ export type BuildEditOp =
   | { op: 'setMod'; itemId: number; index: number; text: string }
   | { op: 'addMod'; itemId: number; text: string }
   | { op: 'removeMod'; itemId: number; index: number }
-  | { op: 'setItem'; slot: string; itemId: number }
+  | { op: 'setItem'; itemId: number; text: string; ranges?: Array<{ id: number; range: string | number }> }
   | {
       op: 'addGem';
       group: number;

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Coins,
   Cpu,
   Download,
   FlaskConical,
@@ -30,6 +31,7 @@ import { InspectorTab } from './components/InspectorTab.tsx';
 import { ScenarioLabTab } from './components/ScenarioLabTab.tsx';
 import { RecommenderTab } from './components/RecommenderTab.tsx';
 import { PassiveOptimizerTab } from './components/PassiveOptimizerTab.tsx';
+import { TradeRoiTab } from './components/TradeRoiTab.tsx';
 import { LibraryDiffTab } from './components/LibraryDiffTab.tsx';
 import { EngineSettingsModal } from './components/EngineSettingsModal.tsx';
 import {
@@ -39,7 +41,7 @@ import {
   type EngineSettings,
 } from './lib/storage.ts';
 
-type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'passives' | 'scenarios' | 'recommender' | 'library';
+type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'passives' | 'trade' | 'scenarios' | 'recommender' | 'library';
 
 export const App: React.FC = () => {
   const [engineSettings, setEngineSettings] = useState<EngineSettings>(() => loadEngineSettings());
@@ -137,6 +139,7 @@ export const App: React.FC = () => {
     { id: 'auditor', label: 'Auditor & Bosses', icon: <ShieldCheck className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'inspector', label: 'Inspector', icon: <Search className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'passives', label: 'Passive Optimizer', icon: <GitBranch className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'trade', label: 'Trade & Upgrade ROI', icon: <Coins className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'scenarios', label: 'Scenario Lab', icon: <FlaskConical className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'recommender', label: 'Recommended Code', icon: <Wand2 className="h-3.5 w-3.5" />, needsBuild: true },
     { id: 'library', label: 'Library & Diff', icon: <FolderArchive className="h-3.5 w-3.5" /> },
@@ -278,6 +281,16 @@ export const App: React.FC = () => {
           />
         )}
 
+        {tab === 'trade' && decoded && calc && (
+          <TradeRoiTab
+            engine={routerRef.current!}
+            decoded={decoded}
+            baseCalc={calc}
+            mode={mode}
+            onLoadCode={(code, lbl) => void handleImport(code, lbl)}
+          />
+        )}
+
         {tab === 'scenarios' && decoded && calc && (
           <ScenarioLabTab
             engine={routerRef.current!}
@@ -322,7 +335,7 @@ export const App: React.FC = () => {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-3 px-4">
           <span className="inline-flex items-center gap-1">
             <BookOpen className="h-3.5 w-3.5 text-brass-500" />
-            POE2 Intelligence v0.2.0
+            POE2 Intelligence v0.3.0
           </span>
           <span>•</span>
           <span>Pinned PoB2 v0.23.1 WASM + Optional Render Hybrid</span>
