@@ -1,0 +1,74 @@
+import type { CalcResult, DecodedBuild } from '@poe2-intel/core';
+
+export interface SavedSnapshot {
+  id: string;
+  label: string;
+  notes: string;
+  savedAt: string;
+  code: string;
+  characterLabel: string;
+  mainSkill: string;
+  totalDps: number;
+  totalEhp: number;
+  life: number;
+  energyShield: number;
+}
+
+const STORAGE_KEY = 'poe2_intelligence_library_v1';
+
+export function loadSnapshots(): SavedSnapshot[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSnapshot(entry: Omit<SavedSnapshot, 'id' | 'savedAt'>): SavedSnapshot[] {
+  const existing = loadSnapshots();
+  const next: SavedSnapshot = {
+    ...entry,
+    id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    savedAt: new Date().toISOString(),
+  };
+  const updated = [next, ...existing].slice(0, 30);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  return updated;
+}
+
+export function deleteSnapshot(id: string): SavedSnapshot[] {
+  const updated = loadSnapshots().filter((s) => s.id !== id);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  return updated;
+}
+
+let cachedTables: Promise<{ affixTable: any; gemTable: any }> | null = null;
+
+export function loadPobDataTables(): Promise<{ affixTable: any; gemTable: any }> {
+  if (!cachedTables) {
+    cachedTables = Promise.all([
+      fetch('/pob-calc/data/affixes.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/pob-calc/data/gems.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([affixTable, gemTable]) => ({ affixTable, gemTable }));
+  }
+  return cachedTables;
+}
+
+export function buildSnapshotSummary(label: string, notes: string, decoded: DecodedBuild, calc: CalcResult): Omit<SavedSnapshot, 'id' | 'savedAt'> {
+  const ch = decoded.model.character;
+  const asc = ch.ascendName && ch.ascendName !== 'None' ? ch.ascendName : ch.className;
+  return {
+    label,
+    notes,
+    code: decoded.code,
+    characterLabel: `L${ch.level} ${asc}`,
+    mainSkill: calc.mainSkill?.skill ?? 'Main Skill',
+    totalDps: Math.round(calc.snapshot.stats.TotalDPS ?? 0),
+    totalEhp: Math.round(calc.snapshot.stats.TotalEHP ?? 0),
+    life: Math.round(calc.snapshot.stats.Life ?? 0),
+    energyShield: Math.round(calc.snapshot.stats.EnergyShield ?? 0),
+  };
+}

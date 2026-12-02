@@ -1,0 +1,24 @@
+{
+  "name": "poe2-intelligence",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Unified Path of Exile 2 build intelligence platform powered by real PoB2 WebAssembly calculations, Beginner/Pro diagnostics, scenario simulation, and recommended PoB2 code generation.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @poe2-intel/web",
+    "build:packages": "npm run build --workspace @poe2-intel/core && npm run build --workspace @poe2-intel/engine && npm run build --workspace @poe2-intel/analyzer",
+    "build": "npm run build:packages && npm run build --workspace @poe2-intel/web",
+    "typecheck": "npm run build:packages && npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspace @poe2-intel/core && npm run test --workspace @poe2-intel/engine && npm run test --workspace @poe2-intel/analyzer",
+    "preview": "npm run preview --workspace @poe2-intel/web"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8",
+    "@types/node": "^20.17.10"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "pobVersion": "0.23.1",
+  "pinCommit": "7d6f530cbdab20389ff8bc6ba97a37ac27f74e41",
+  "format": "source",
+  "builtAt": "2026-12-01T08:06:26.773Z",
+  "engine": {
+    "js": "engine.mjs",
+    "wasm": "engine.wasm",
+    "jsBytes": 77653,
+    "wasmBytes": 425456,
+    "jsGzipBytes": 22215,
+    "wasmGzipBytes": 179840
+  },
+  "core": {
+    "file": "packs/core.4bd20a144d.pack.gz",
+    "bytes": 3445336,
+    "rawBytes": 28585564,
+    "sourceBytes": 28468064,
+    "files": 1001
+  },
+  "trees": {
+    "0_1": {
+      "file": "packs/tree-0_1.654cfdb523.pack.gz",
+      "bytes": 185500,
+      "rawBytes": 1478358,
+      "sourceBytes": 1478279,
+      "files": 1
+    },
+    "0_2": {
+      "file": "packs/tree-0_2.d41107e22d.pack.gz",
+      "bytes": 207721,
+      "rawBytes": 1619141,
+      "sourceBytes": 1619062,
+      "files": 1
+    },
+    "0_3": {
+      "file": "packs/tree-0_3.9cb678b700.pack.gz",
+      "bytes": 253604,
+      "rawBytes": 1929268,
+      "sourceBytes": 1929189,
+      "files": 1
+    },
+    "0_4": {
+      "file": "packs/tree-0_4.3abc982010.pack.gz",
+      "bytes": 312938,
+      "rawBytes": 2347877,
+      "sourceBytes": 2347798,
+      "files": 1
+    },
+    "0_5": {
+      "file": "packs/tree-0_5.475a941361.pack.gz",
+      "bytes": 332181,
+      "rawBytes": 2470516,
+      "sourceBytes": 2470437,
+      "files": 1
+    }
+  },
+  "latestTree": "0_5"
+}

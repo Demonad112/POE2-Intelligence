@@ -1,0 +1,282 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Cpu,
+  Download,
+  FlaskConical,
+  FolderArchive,
+  GraduationCap,
+  LayoutDashboard,
+  Search,
+  ShieldCheck,
+  Terminal,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { decodePobBuild, type CalcResult, type DecodedBuild, type ViewMode } from '@poe2-intel/core';
+import { BrowserWasmEngine, type EngineProgress } from '@poe2-intel/engine';
+import { analyzeBuild, exportReportMarkdown } from '@poe2-intel/analyzer';
+import { ImportHub } from './components/ImportHub.tsx';
+import { OverviewTab } from './components/OverviewTab.tsx';
+import { AuditorTab } from './components/AuditorTab.tsx';
+import { InspectorTab } from './components/InspectorTab.tsx';
+import { ScenarioLabTab } from './components/ScenarioLabTab.tsx';
+import { RecommenderTab } from './components/RecommenderTab.tsx';
+import { LibraryDiffTab } from './components/LibraryDiffTab.tsx';
+import { loadPobDataTables } from './lib/storage.ts';
+
+type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'scenarios' | 'recommender' | 'library';
+
+export const App: React.FC = () => {
+  const engineRef = useRef<BrowserWasmEngine | null>(null);
+  if (!engineRef.current) {
+    engineRef.current = new BrowserWasmEngine({ baseUrl: '/pob-calc/' });
+  }
+
+  const [mode, setMode] = useState<ViewMode>('beginner');
+  const [tab, setTab] = useState<TabId>('import');
+  const [autoConfig, setAutoConfig] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<EngineProgress | null>(null);
+  const [engineReady, setEngineReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [buildLabel, setBuildLabel] = useState<string>('');
+  const [decoded, setDecoded] = useState<DecodedBuild | null>(null);
+  const [calc, setCalc] = useState<CalcResult | null>(null);
+  const [gemTable, setGemTable] = useState<any>(null);
+
+  const report = useMemo(() => {
+    if (!decoded || !calc) return null;
+    return analyzeBuild(decoded.model, calc);
+  }, [decoded, calc]);
+
+  const handleImport = async (rawInput: string, label?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const tables = await loadPobDataTables();
+      setGemTable(tables.gemTable);
+
+      const dec = await decodePobBuild(rawInput, tables);
+      const engine = engineRef.current!;
+
+      if (!engineReady) {
+        await engine.init({ onProgress: (p) => setProgress(p) });
+        setEngineReady(true);
+      }
+
+      setProgress({ phase: 'calculating', message: 'Running live PoB2 WASM calculation...' });
+      const res = await engine.calc(dec.xml, {
+        autoConfig: autoConfig ? 'suggest' : false,
+        export: false,
+      });
+
+      setDecoded(dec);
+      setCalc(res);
+      setBuildLabel(
+        label ||
+          `L${dec.model.character.level} ${dec.model.character.ascendName !== 'None' ? dec.model.character.ascendName : dec.model.character.className}`
+      );
+      setTab('overview');
+    } catch (e: any) {
+      setError(e?.message ?? 'Failed to decode or calculate build.');
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const handleExportMarkdown = () => {
+    if (!report) return;
+    const md = exportReportMarkdown(report, mode);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `poe2-intelligence-${mode}-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode; needsBuild?: boolean }> = [
+    { id: 'import', label: 'Import', icon: <Upload className="h-3.5 w-3.5" /> },
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'auditor', label: 'Auditor & Bosses', icon: <ShieldCheck className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'inspector', label: 'Inspector', icon: <Search className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'scenarios', label: 'Scenario Lab', icon: <FlaskConical className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'recommender', label: 'Recommended Code', icon: <Wand2 className="h-3.5 w-3.5" />, needsBuild: true },
+    { id: 'library', label: 'Library & Diff', icon: <FolderArchive className="h-3.5 w-3.5" /> },
+  ];
+
+  return (
+    <div className="min-h-screen bg-graphite-950 text-slate-100">
+      {/* Top Command Bar */}
+      <header className="sticky top-0 z-30 border-b border-graphite-800 bg-graphite-950/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-brass-500/40 bg-brass-500/15 text-brass-300">
+              <Cpu className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-bold tracking-wide text-slate-100 sm:text-base">POE2 INTELLIGENCE</h1>
+                <span className="hidden rounded border border-graphite-700 bg-graphite-900 px-1.5 py-0.5 font-mono text-[10px] text-brass-300 sm:inline">
+                  PoB2 v0.23.1 WASM
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {buildLabel ? `Active: ${buildLabel}` : 'Local-First Build Analyzer & Scenario Studio'}
+              </div>
+            </div>
+          </div>
+
+          {/* Beginner <-> Pro Toggle Switch */}
+          <div className="flex items-center gap-2.5">
+            <div
+              role="group"
+              aria-label="Report detail mode"
+              className="inline-flex rounded-lg border border-graphite-700 bg-graphite-900 p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setMode('beginner')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  mode === 'beginner'
+                    ? 'bg-brass-500 text-graphite-950 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <GraduationCap className="h-3.5 w-3.5" />
+                Beginner
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('pro')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  mode === 'pro'
+                    ? 'bg-brass-500 text-graphite-950 shadow'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                Pro
+              </button>
+            </div>
+
+            {report && (
+              <button type="button" onClick={handleExportMarkdown} className="btn-ghost hidden text-xs sm:inline-flex">
+                <Download className="h-3.5 w-3.5 text-brass-400" />
+                Export MD
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Navigation Strip */}
+        <div className="mx-auto max-w-7xl overflow-x-auto px-4 pb-2">
+          <nav className="flex items-center gap-1.5">
+            {navItems.map((item) => {
+              const disabled = Boolean(item.needsBuild && (!decoded || !calc));
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    tab === item.id
+                      ? 'bg-graphite-800 text-brass-300 ring-1 ring-brass-500/40'
+                      : 'text-slate-400 hover:bg-graphite-900 hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-40'
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Progress Banner */}
+        {busy && (
+          <div className="border-t border-brass-500/30 bg-brass-500/10 px-4 py-2 text-center font-mono text-xs text-brass-200">
+            {progress?.message || `PoB2 WASM Engine: ${progress?.phase ?? 'working'}...`}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-7xl px-4 py-6">
+        {tab === 'import' && (
+          <ImportHub
+            mode={mode}
+            busy={busy}
+            error={error}
+            autoConfig={autoConfig}
+            onAutoConfigChange={setAutoConfig}
+            onImport={(raw, lbl) => void handleImport(raw, lbl)}
+          />
+        )}
+
+        {tab === 'overview' && report && calc && (
+          <OverviewTab
+            report={report}
+            calc={calc}
+            mode={mode}
+            onJumpTab={(t) => setTab(t)}
+          />
+        )}
+
+        {tab === 'auditor' && report && <AuditorTab report={report} mode={mode} />}
+
+        {tab === 'inspector' && decoded && calc && (
+          <InspectorTab decoded={decoded} calc={calc} mode={mode} />
+        )}
+
+        {tab === 'scenarios' && decoded && calc && (
+          <ScenarioLabTab
+            engine={engineRef.current!}
+            decoded={decoded}
+            baseCalc={calc}
+            gemTable={gemTable}
+            mode={mode}
+          />
+        )}
+
+        {tab === 'recommender' && decoded && calc && (
+          <RecommenderTab
+            engine={engineRef.current!}
+            decoded={decoded}
+            baseCalc={calc}
+            gemTable={gemTable}
+            mode={mode}
+            onLoadRecommended={(code, lbl) => void handleImport(code, lbl)}
+          />
+        )}
+
+        {tab === 'library' && (
+          <LibraryDiffTab
+            decoded={decoded}
+            calc={calc}
+            mode={mode}
+            onLoadCode={(code, lbl) => void handleImport(code, lbl)}
+          />
+        )}
+      </main>
+
+      <footer className="mt-10 border-t border-graphite-800/80 py-5 text-center text-xs text-slate-500">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-3 px-4">
+          <span className="inline-flex items-center gap-1">
+            <BookOpen className="h-3.5 w-3.5 text-brass-500" />
+            POE2 Intelligence
+          </span>
+          <span>•</span>
+          <span>Powered by pinned PoB2 v0.23.1 WASM (disco-pob-calc)</span>
+          <span>•</span>
+          <span>100% Local Browser Processing — Ready for Cloudflare Pages</span>
+        </div>
+      </footer>
+    </div>
+  );
+};
