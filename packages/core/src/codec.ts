@@ -40,12 +40,38 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-async function inflateZlib(bytes: Uint8Array): Promise<string> {
-  if (typeof DecompressionStream !== 'undefined') {
-    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'));
-    return await new Response(stream).text();
+/** Hard cap on inflated share-code size. Real PoB2 builds are well under 2 MB of XML. */
+export const MAX_INFLATED_BYTES = 10 * 1024 * 1024;
+
+async function inflateZlib(bytes: Uint8Array, maxBytes = MAX_INFLATED_BYTES): Promise<string> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new DecodeError('No zlib decompression implementation available in this runtime.');
   }
-  throw new DecodeError('No zlib decompression implementation available in this runtime.');
+  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new DecodeError(`Decompressed PoB2 code exceeds ${maxBytes} bytes; refusing to inflate.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return new TextDecoder().decode(out);
 }
 
 async function deflateZlib(text: string): Promise<Uint8Array> {

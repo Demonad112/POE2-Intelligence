@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Cloud, Cpu, X, AlertCircle } from 'lucide-react';
-import { RemoteNativeEngine } from '@poe2-intel/engine';
+import { PINNED_POB2, RemoteNativeEngine } from '@poe2-intel/engine';
 import type { EngineSettings } from '../lib/storage.ts';
 
 interface EngineSettingsModalProps {
@@ -30,11 +30,18 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
     setTesting(true);
     setTestResult(null);
     try {
-      const remote = new RemoteNativeEngine({ endpoint: endpoint.trim(), token: token.trim(), timeoutMs: 12000 });
-      const info = await remote.init();
+      const remote = new RemoteNativeEngine({ endpoint: endpoint.trim(), token: token.trim() });
+      const t0 = performance.now();
+      // A sleeping Free-tier worker takes 30-60 s to wake.
+      const h = await remote.health(90_000);
+      const ms = Math.round(performance.now() - t0);
+      const pinOk = h.pinCommit === PINNED_POB2.commit;
       setTestResult({
-        ok: true,
-        msg: `Connected! PoB2 v${info.pobVersion} (${info.pinCommit.slice(0, 8)}) responded in ${info.bootMs}ms.`,
+        ok: pinOk,
+        msg: pinOk
+          ? `Connected in ${ms} ms: PoB2 v${h.pobVersion} (${h.pinCommit.slice(0, 8)}, matches browser), backend ${h.backend ?? 'unknown'}, ` +
+            `groups ${h.allowGroups ? 'enabled' : 'disabled on this tier'}, queue ${h.queueDepth ?? 0}${h.authRequired ? ', token required' : ''}.`
+          : `Worker runs PoB2 pin ${h.pinCommit.slice(0, 8)} but this app is pinned to ${PINNED_POB2.commit.slice(0, 8)}; it will not be used.`,
       });
     } catch (e: any) {
       setTestResult({ ok: false, msg: e?.message ?? 'Connection failed.' });
@@ -62,7 +69,7 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
         </div>
 
         <p className="mt-1.5 text-xs text-slate-400">
-          Browser WASM runs 100% locally with zero server required. Optionally connect a Render calc-worker for heavy batch jobs — if Render is sleeping or unreachable, the router automatically falls back to Browser WASM.
+          Browser WASM runs 100% locally with zero server required. In Hybrid mode, batch jobs (passive optimizer, recommender, trade ROI sweeps) run on the Render calc-worker, which runs the same pinned PoB2 WASM. If the worker is asleep, busy or unreachable, calculations run in your browser instead.
         </p>
 
         {fallbackReason && (
@@ -79,8 +86,8 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
             {(
               [
                 ['browser-wasm', 'Local WASM', 'Default, offline'],
-                ['auto', 'Hybrid Auto', 'Render for heavy'],
-                ['remote-native', 'Render First', 'Fallback to WASM'],
+                ['auto', 'Hybrid', 'Server for batch jobs'],
+                ['remote', 'Server First', 'Fallback to WASM'],
               ] as const
             ).map(([id, title, sub]) => (
               <button
@@ -115,12 +122,12 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs text-slate-300">Bearer API Token (Optional)</label>
+                <label className="text-xs text-slate-300">Bearer token (private workers only; leave blank for the public worker)</label>
                 <input
                   type="password"
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
-                  placeholder="WORKER_API_TOKEN from Render"
+                  placeholder="Not needed for the public worker"
                   className="mt-1 w-full rounded-lg border border-graphite-700 bg-graphite-950 px-3 py-2 font-mono text-xs text-slate-200"
                 />
               </div>

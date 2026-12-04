@@ -114,6 +114,7 @@ export class NodeWasmEngine implements CalcEngineAdapter {
       pobVersion: this.info!.pobVersion,
       pinCommit: this.info!.pinCommit,
       provenance: opts.autoConfig ? 'auto-configured' : opts.overrides ? 'scenario' : 'live',
+      engineBackend: 'node-wasm',
       ms: Math.round(performance.now() - t0),
     };
   }
@@ -137,6 +138,7 @@ export class NodeWasmEngine implements CalcEngineAdapter {
       pobVersion: this.info!.pobVersion,
       pinCommit: this.info!.pinCommit,
       provenance: 'scenario',
+      engineBackend: 'node-wasm',
       ms: Math.round(performance.now() - t0),
     };
   }
@@ -153,6 +155,7 @@ export class NodeWasmEngine implements CalcEngineAdapter {
       pobVersion: this.info!.pobVersion,
       pinCommit: this.info!.pinCommit,
       provenance: 'scenario',
+      engineBackend: 'node-wasm',
       ms: Math.round(performance.now() - t0),
     };
   }
@@ -162,6 +165,11 @@ export class NodeWasmEngine implements CalcEngineAdapter {
     const res = this.engine.measure(specs);
     if (res?.error) throw new Error(`PoB2 measure error: ${res.error}`);
     return res;
+  }
+
+  /** Current WASM linear-memory size in bytes (0 before init). Used by the calc-worker to recycle. */
+  heapBytes(): number {
+    return typeof this.engine?.heapBytes === 'function' ? Number(this.engine.heapBytes()) : 0;
   }
 
   getInfo(): EngineInitInfo | null {

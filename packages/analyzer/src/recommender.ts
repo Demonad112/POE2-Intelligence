@@ -68,7 +68,7 @@ export async function generateRecommendedBuild(
       value: entry.value,
     }));
     const candidateXml = editBuildXml(currentXml, configEdits);
-    const trial = await engine.calc(candidateXml, { autoConfig: false, export: false });
+    const trial = await engine.calc(candidateXml, { autoConfig: false, export: false, heavy: true });
     const oldDps = num(baseCalc.autoConfig ? { TotalDPS: baseCalc.autoConfig.baselineDPS } : currentCalc.snapshot.stats, 'TotalDPS', 0);
     const newDps = num(trial.snapshot.stats, 'TotalDPS', 0);
     const oldEhp = num(currentCalc.snapshot.stats, 'TotalEHP', 0);
@@ -164,7 +164,7 @@ export async function generateRecommendedBuild(
         const edit: BuildEditOp = { op: 'addMod', itemId: ringOrBoots.id, text: modToAdd.text };
         try {
           const candidateXml = editBuildXml(currentXml, [edit]);
-          const trial = await engine.calc(candidateXml, { autoConfig: false, export: false });
+          const trial = await engine.calc(candidateXml, { autoConfig: false, export: false, heavy: true });
           const oldEhp = num(currentCalc.snapshot.stats, 'TotalEHP', 0);
           const newEhp = num(trial.snapshot.stats, 'TotalEHP', 0);
           const oldChaos = num(currentCalc.snapshot.stats, 'ChaosMaximumHitTaken', 0);
@@ -236,7 +236,7 @@ export async function generateRecommendedBuild(
         };
         try {
           const candidateXml = editBuildXml(currentXml, [edit], { gemTable: options.gemTable });
-          const trial = await engine.calc(candidateXml, { autoConfig: false, export: false });
+          const trial = await engine.calc(candidateXml, { autoConfig: false, export: false, heavy: true });
           const newDps = num(trial.snapshot.stats, 'TotalDPS', 0);
           const dpsPct = baseDpsBeforeGem > 0 ? ((newDps - baseDpsBeforeGem) / baseDpsBeforeGem) * 100 : 0;
           if (dpsPct > 1.0 && (!best || dpsPct > best.dpsPct)) {

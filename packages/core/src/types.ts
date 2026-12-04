@@ -152,10 +152,14 @@ export interface AutoConfigSummary {
   catalog?: ConfigCatalogOption[];
 }
 
+/** Runtime that executed a calc. Orthogonal to provenance (which says what the numbers mean). */
+export type EngineBackendLabel = 'browser-wasm' | 'node-wasm' | 'remote-wasm';
+
 export interface CalcResult {
   pobVersion: string;
   pinCommit: string;
   provenance: ProvenanceSource;
+  engineBackend?: EngineBackendLabel;
   snapshot: {
     pobVersion?: string;
     pinCommit?: string;

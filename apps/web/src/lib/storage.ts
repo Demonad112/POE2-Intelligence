@@ -1,4 +1,5 @@
 import type { CalcResult, DecodedBuild } from '@poe2-intel/core';
+import { CALC_API_URL } from '../config.ts';
 
 export interface SavedSnapshot {
   id: string;
@@ -74,25 +75,31 @@ export function buildSnapshotSummary(label: string, notes: string, decoded: Deco
 }
 
 export interface EngineSettings {
-  mode: 'browser-wasm' | 'auto' | 'remote-native';
+  /** browser-wasm: never use the server. auto (Hybrid): heavy batch work on the server. remote: server first. */
+  mode: 'browser-wasm' | 'auto' | 'remote';
   endpoint: string;
+  /** Only for private workers; the public worker needs none. */
   token: string;
 }
 
 const ENGINE_SETTINGS_KEY = 'poe2_intelligence_engine_settings_v1';
 
+export const DEFAULT_ENGINE_SETTINGS: EngineSettings = { mode: 'auto', endpoint: CALC_API_URL, token: '' };
+
 export function loadEngineSettings(): EngineSettings {
   try {
     const raw = localStorage.getItem(ENGINE_SETTINGS_KEY);
-    if (!raw) return { mode: 'browser-wasm', endpoint: '', token: '' };
+    if (!raw) return { ...DEFAULT_ENGINE_SETTINGS };
     const p = JSON.parse(raw);
+    const mode: EngineSettings['mode'] =
+      p.mode === 'remote' || p.mode === 'remote-native' ? 'remote' : p.mode === 'browser-wasm' ? 'browser-wasm' : 'auto';
     return {
-      mode: p.mode === 'remote-native' || p.mode === 'auto' ? p.mode : 'browser-wasm',
-      endpoint: String(p.endpoint ?? ''),
+      mode,
+      endpoint: String(p.endpoint ?? '').trim() || CALC_API_URL,
       token: String(p.token ?? ''),
     };
   } catch {
-    return { mode: 'browser-wasm', endpoint: '', token: '' };
+    return { ...DEFAULT_ENGINE_SETTINGS };
   }
 }
 

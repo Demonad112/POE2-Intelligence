@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/.wrangler
+**/coverage
+.git
+.github
+.claude
+.env
+.env.*
+*.local
+fixtures
+apps/web/src
+apps/web/functions
+apps/web/public/pob-calc/data
+apps/web/public/samples
+*.md
+!README.md
