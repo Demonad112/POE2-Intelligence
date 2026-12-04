@@ -766,6 +766,7 @@ export async function evaluateTradeCandidates(
     const trial = await engine.calc(mutatedXml, {
       autoConfig: options.autoConfig ?? false,
       export: false,
+      heavy: true,
     });
     const nextStats = trial.snapshot.stats;
 

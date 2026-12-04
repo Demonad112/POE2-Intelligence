@@ -32,6 +32,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ report, calc, mode, on
             <span className="font-mono text-xs text-slate-400">
               PoB2 v{report.pobVersion} ({report.pinCommit.slice(0, 8)})
             </span>
+            {report.engineBackend && (
+              <span
+                className="rounded-md border border-graphite-700 px-2 py-0.5 font-mono text-[10px] text-slate-400"
+                title="Runtime that executed this calculation. Browser and server run the same pinned PoB2 WASM."
+                data-testid="engine-backend"
+              >
+                ran on {report.engineBackend === 'remote-wasm' ? 'server' : report.engineBackend === 'browser-wasm' ? 'browser' : 'node'}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 text-xs">
             {counts.critical > 0 && (

@@ -11,7 +11,7 @@
       "import": "./dist/index.js"
     },
     "./node": {
-      "types": "./dist/node-wasm.js",
+      "types": "./dist/node-wasm.d.ts",
       "import": "./dist/node-wasm.js"
     }
   },

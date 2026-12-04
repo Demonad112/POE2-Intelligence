@@ -6,6 +6,7 @@ import type {
   EngineProgress,
   EngineSetConfigOptions,
 } from './types.js';
+import { PINNED_POB2 } from './types.js';
 
 export interface BrowserWasmEngineOptions {
   /** Base URL where disco-pob-calc dist files are served (default: '/pob-calc/'). */
@@ -42,8 +43,8 @@ export class BrowserWasmEngine implements CalcEngineAdapter {
     });
     this.info = {
       backend: 'browser-wasm',
-      pobVersion: String(res.pobVersion ?? '0.23.1'),
-      pinCommit: String(res.pinCommit ?? '7d6f530cbdab20389ff8bc6ba97a37ac27f74e41'),
+      pobVersion: String(res.pobVersion ?? PINNED_POB2.version),
+      pinCommit: String(res.pinCommit ?? PINNED_POB2.commit),
       bootMs: Math.round(performance.now() - t0),
       wasmHeapBytes: typeof res.wasmHeapBytes === 'number' ? res.wasmHeapBytes : undefined,
     };
@@ -65,6 +66,7 @@ export class BrowserWasmEngine implements CalcEngineAdapter {
       pobVersion: res.pobVersion ?? this.info!.pobVersion,
       pinCommit: res.pinCommit ?? this.info!.pinCommit,
       provenance: opts.autoConfig ? 'auto-configured' : opts.overrides ? 'scenario' : 'live',
+      engineBackend: 'browser-wasm',
     };
   }
 
@@ -84,6 +86,7 @@ export class BrowserWasmEngine implements CalcEngineAdapter {
       pobVersion: res.pobVersion ?? this.info!.pobVersion,
       pinCommit: res.pinCommit ?? this.info!.pinCommit,
       provenance: 'scenario',
+      engineBackend: 'browser-wasm',
     };
   }
 
@@ -96,6 +99,7 @@ export class BrowserWasmEngine implements CalcEngineAdapter {
       pobVersion: res.pobVersion ?? this.info!.pobVersion,
       pinCommit: res.pinCommit ?? this.info!.pinCommit,
       provenance: 'scenario',
+      engineBackend: 'browser-wasm',
     };
   }
 

@@ -1,4 +1,4 @@
-import type { CalcResult, DualText, PobBuildModel, ProvenanceSource, ViewMode } from '@poe2-intel/core';
+import type { CalcResult, DualText, EngineBackendLabel, PobBuildModel, ProvenanceSource, ViewMode } from '@poe2-intel/core';
 import { auditBuild, type AuditFinding } from './auditor.js';
 import { evaluateBossReadiness, type BossReadinessMatrix } from './boss-matrix.js';
 import { formatCompact, num } from './format.js';
@@ -58,6 +58,8 @@ export interface BuildIntelligenceReport {
   pobVersion: string;
   pinCommit: string;
   provenance: ProvenanceSource;
+  /** Runtime that executed the calc (same pinned WASM everywhere); separate from provenance. */
+  engineBackend?: EngineBackendLabel;
   character: PobBuildModel['character'];
   headline: DualText;
   offense: OffenseSummary;
@@ -172,6 +174,7 @@ export function analyzeBuild(model: PobBuildModel, calc: CalcResult): BuildIntel
     pobVersion: calc.pobVersion,
     pinCommit: calc.pinCommit,
     provenance: calc.provenance,
+    engineBackend: calc.engineBackend,
     character: model.character,
     headline,
     offense,
@@ -192,7 +195,9 @@ export function exportReportMarkdown(report: BuildIntelligenceReport, mode: View
 
   lines.push(`# POE2 Intelligence Report — Level ${report.character.level} ${asc}`);
   lines.push(`- **Mode**: ${mode === 'beginner' ? 'Beginner Guide' : 'Pro Technical Telemetry'}`);
-  lines.push(`- **Engine**: PoB2 v${report.pobVersion} (\`${report.pinCommit.slice(0, 10)}\`, provenance: \`${report.provenance}\`)`);
+  lines.push(
+    `- **Engine**: PoB2 v${report.pobVersion} (\`${report.pinCommit.slice(0, 10)}\`, provenance: \`${report.provenance}\`${report.engineBackend ? `, ran on: \`${report.engineBackend}\`` : ''})`
+  );
   lines.push(`- **Main Skill**: ${report.offense.mainSkill}`);
   lines.push('');
   lines.push(`> ${report.headline[mode]}`);

@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decodePobBuild, decodePobCode, DecodeError, editBuildXml, encodePobXml } from '../src/index.js';
+import {
+  decodePobBuild,
+  decodePobCode,
+  DecodeError,
+  editBuildXml,
+  encodePobXml,
+  MAX_INFLATED_BYTES,
+} from '../src/index.js';
 
 const FIXTURES = resolve(import.meta.dirname, '../../../fixtures/public');
 const DATA = resolve(import.meta.dirname, '../../../apps/web/public/pob-calc/data');
@@ -47,5 +54,19 @@ describe('@poe2-intel/core codec & lossless XML editing', () => {
     expect(edited).toContain('enemyIsBoss');
     expect(edited).toContain('Uber');
     expect(edited).toContain('<PathOfBuilding2');
+  });
+
+  it('refuses share codes that inflate past the size cap (zip bomb)', async () => {
+    const { deflateSync } = await import('node:zlib');
+    const bomb = deflateSync(Buffer.alloc(MAX_INFLATED_BYTES + 1024 * 1024, 0x41));
+    const code = bomb.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect(code.length).toBeLessThan(2 * 1024 * 1024);
+    await expect(decodePobCode(code)).rejects.toThrow(/exceeds/);
+  });
+
+  it('rejects truncated share codes', async () => {
+    const code = readFileSync(resolve(FIXTURES, 'monk-configured.code.txt'), 'utf8').trim();
+    const truncated = code.slice(0, Math.floor(code.length / 2));
+    await expect(decodePobCode(truncated)).rejects.toBeInstanceOf(DecodeError);
   });
 });

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Coins,
@@ -20,8 +20,10 @@ import { decodePobBuild, type CalcResult, type DecodedBuild, type ViewMode } fro
 import {
   BrowserWasmEngine,
   EngineRouter,
+  PINNED_POB2,
   RemoteNativeEngine,
   type EngineProgress,
+  type RouterStatus,
 } from '@poe2-intel/engine';
 import { analyzeBuild, exportReportMarkdown } from '@poe2-intel/analyzer';
 import { ImportHub } from './components/ImportHub.tsx';
@@ -43,6 +45,34 @@ import {
 
 type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'passives' | 'trade' | 'scenarios' | 'recommender' | 'library';
 
+function makeRemote(settings: EngineSettings): RemoteNativeEngine | null {
+  return settings.endpoint && settings.mode !== 'browser-wasm'
+    ? new RemoteNativeEngine({ endpoint: settings.endpoint, token: settings.token })
+    : null;
+}
+
+/** Header pill: chosen mode, live server state, and which backend actually ran the last calc. */
+function describeEngine(settings: EngineSettings, status: RouterStatus): { label: string; title: string; tone: string } {
+  const ran = status.lastBackend === 'remote-wasm' ? 'server' : 'browser';
+  if (settings.mode === 'browser-wasm') {
+    return { label: `PoB2 v${PINNED_POB2.version} WASM · browser`, title: 'All calculations run locally in your browser.', tone: 'text-slate-300' };
+  }
+  const server: Record<RouterStatus['remote'], [string, string]> = {
+    none: ['no server', 'text-slate-400'],
+    waking: ['server waking…', 'text-amber-300'],
+    ready: ['server ready', 'text-emerald-300'],
+    offline: ['server offline → browser', 'text-rose-300'],
+    'pin-mismatch': ['server pin mismatch → browser', 'text-rose-300'],
+  };
+  const [state, tone] = server[status.remote];
+  const modeLabel = settings.mode === 'auto' ? 'Hybrid' : 'Server first';
+  return {
+    label: `${modeLabel} · ${state} · last calc: ${ran}`,
+    title: status.lastFallbackReason ?? `Calc worker: ${settings.endpoint}`,
+    tone,
+  };
+}
+
 export const App: React.FC = () => {
   const [engineSettings, setEngineSettings] = useState<EngineSettings>(() => loadEngineSettings());
   const [showEngineModal, setShowEngineModal] = useState(false);
@@ -50,12 +80,22 @@ export const App: React.FC = () => {
   const routerRef = useRef<EngineRouter | null>(null);
   if (!routerRef.current) {
     const local = new BrowserWasmEngine({ baseUrl: '/pob-calc/' });
-    const remote =
-      engineSettings.endpoint && engineSettings.mode !== 'browser-wasm'
-        ? new RemoteNativeEngine({ endpoint: engineSettings.endpoint, token: engineSettings.token })
-        : null;
-    routerRef.current = new EngineRouter({ local, remote, mode: engineSettings.mode });
+    routerRef.current = new EngineRouter({
+      local,
+      remote: makeRemote(engineSettings),
+      mode: engineSettings.mode,
+      expectedPinCommit: PINNED_POB2.commit,
+    });
   }
+  const [routerStatus, setRouterStatus] = useState<RouterStatus>(() => routerRef.current!.getStatus());
+
+  useEffect(() => {
+    const router = routerRef.current!;
+    const unsubscribe = router.subscribe(setRouterStatus);
+    // Wake a sleeping Free-tier worker in the background so heavy batches can use it.
+    void router.warmRemote();
+    return unsubscribe;
+  }, []);
 
   const [mode, setMode] = useState<ViewMode>('beginner');
   const [tab, setTab] = useState<TabId>('import');
@@ -78,11 +118,8 @@ export const App: React.FC = () => {
   const handleSaveEngineSettings = (next: EngineSettings) => {
     setEngineSettings(next);
     saveEngineSettings(next);
-    const remote =
-      next.endpoint && next.mode !== 'browser-wasm'
-        ? new RemoteNativeEngine({ endpoint: next.endpoint, token: next.token })
-        : null;
-    routerRef.current?.configure({ remote, mode: next.mode });
+    routerRef.current?.configure({ remote: makeRemote(next), mode: next.mode });
+    void routerRef.current?.warmRemote();
   };
 
   const handleImport = async (rawInput: string, label?: string) => {
@@ -145,12 +182,7 @@ export const App: React.FC = () => {
     { id: 'library', label: 'Library & Diff', icon: <FolderArchive className="h-3.5 w-3.5" /> },
   ];
 
-  const engineBadge =
-    engineSettings.mode === 'browser-wasm'
-      ? 'PoB2 v0.23.1 WASM'
-      : engineSettings.mode === 'auto'
-        ? 'Hybrid WASM + Render'
-        : 'Render Worker';
+  const engineBadge = describeEngine(engineSettings, routerStatus);
 
   return (
     <div className="min-h-screen bg-graphite-950 text-slate-100">
@@ -166,11 +198,12 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowEngineModal(true)}
-                  className="inline-flex items-center gap-1 rounded border border-graphite-700 bg-graphite-900 px-2 py-0.5 font-mono text-[10px] text-brass-300 transition hover:border-brass-500/60"
-                  title="Configure Browser WASM vs Render Worker"
+                  className={`inline-flex items-center gap-1 rounded border border-graphite-700 bg-graphite-900 px-2 py-0.5 font-mono text-[10px] transition hover:border-brass-500/60 ${engineBadge.tone}`}
+                  title={engineBadge.title}
+                  data-testid="engine-badge"
                 >
                   <Settings2 className="h-3 w-3" />
-                  {engineBadge}
+                  {engineBadge.label}
                 </button>
               </div>
               <div className="text-[11px] text-slate-400">
@@ -325,7 +358,7 @@ export const App: React.FC = () => {
       {showEngineModal && (
         <EngineSettingsModal
           settings={engineSettings}
-          fallbackReason={routerRef.current?.lastFallbackReason ?? null}
+          fallbackReason={routerStatus.lastFallbackReason}
           onSave={handleSaveEngineSettings}
           onClose={() => setShowEngineModal(false)}
         />

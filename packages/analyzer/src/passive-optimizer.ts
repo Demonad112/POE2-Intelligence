@@ -169,6 +169,7 @@ export async function rankNextPassiveNodes(
       const trial = await engine.calc(mutatedXml, {
         autoConfig: options.autoConfig ?? (baseCalc.autoConfig ? 'apply' : false),
         export: false,
+        heavy: true,
       });
       const dpsTo = num(trial.snapshot.stats, 'TotalDPS', 0);
       const ehpTo = num(trial.snapshot.stats, 'TotalEHP', 0);
