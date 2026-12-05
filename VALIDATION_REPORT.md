@@ -7,16 +7,16 @@ All numbers come from real PoB2 v0.23.1 WebAssembly execution (`disco-pob-calc` 
 |---|---|
 | `npm run build:packages` | **PASS** (exit 0) |
 | `npm run typecheck` | **PASS** (exit 0, 0 TypeScript errors, all 6 workspaces) |
-| `npm test` | **PASS** (exit 0, **39 / 39** tests) |
-| `npm run build` | **PASS** (exit 0; Vite 5.4.21, JS 337.38 kB / 102.68 kB gz, built in 1.78 s) |
+| `npm test` | **PASS** (exit 0, **40 / 40** tests) |
+| `npm run build` | **PASS** (exit 0; Vite 5.4.21, JS 337.67 kB / 102.76 kB gz, built in 1.93 s) |
 
 The same four commands also passed on unmodified `main` (`a227774`) before any change on this branch (34 / 34 tests).
 
-## 2. Test suite (`npm test` — 39 / 39 PASS)
+## 2. Test suite (`npm test` — 40 / 40 PASS)
 | Workspace | Test file | Result | What it proves |
 |---|---|---|---|
 | `@poe2-intel/core` | `test/codec.test.ts` | **6 / 6** | Fixture decode; lossless XML↔code round-trip; `.txt` extraction; lossless `setConfig`; 10 MB inflate cap (zip bomb); truncated codes rejected |
-| `@poe2-intel/engine` | `test/router.test.ts` | **13 / 13** | Hybrid routing, cold-start non-blocking, pin-mismatch refusal, backpressure vs offline fallback, stateful-op local replay, browser-only mode; **latency gate**: fast browser never probes, slow remote probed once then avoided (Render Free case), fast remote gets heavy work, re-probe after TTL, explicit `remote` mode ungated; runtime manifest pin |
+| `@poe2-intel/engine` | `test/router.test.ts` | **14 / 14** | Hybrid routing, cold-start non-blocking, pin-mismatch refusal, backpressure vs offline fallback, stateful-op local replay, browser-only mode; **latency gate**: fast browser never probes, slow remote probed once then avoided (Render Free case), fast remote gets heavy work, re-probe after TTL, failed heavy probe counts as slow until the sample TTL, explicit `remote` mode ungated; runtime manifest pin |
 | `@poe2-intel/engine` | `test/engine-parity.test.ts` | **2 / 2** | PoB2 desktop oracle parity on all 3 fixtures (`< 1e-4` rel tol); `enemyIsBoss` overrides |
 | `@poe2-intel/analyzer` | `analyzer-e2e`, `passive-optimizer`, `trade-roi` | **7 / 7** | Reports, Boss Matrix, Scenario Lab, round-trip verified recommended codes, passive ranking, trade ROI |
 | `@poe2-intel/calc-worker` | `test/worker.test.ts` | **10 / 10** | Honest `/health`; Bearer auth; local/remote parity on all fixtures; interleaved-client isolation; 422 groups / bad input / oversize / 404; router fallback; per-IP 429; rate 429 + `Retry-After`; queue 503; timeout → 504 + engine respawn |
@@ -58,3 +58,14 @@ Run 2026-12-05 against production `https://poe2-intelligence.pages.dev/`, which 
 | 3. Server first, `onrender.com` blocked | Requests `ERR_BLOCKED_BY_CLIENT` → `server offline → browser`; optimizer completed locally in **34.5 s** |
 
 Note: `vite preview` cannot run this smoke (see KNOWN_ISSUES #8); the PR's Pages preview origin is not in the worker's CORS allowlist, so remote routing can only be exercised from the production origin.
+
+## 6. Post-merge smoke (production, `main@6688091`, 2026-12-05 03:13–03:25 UTC)
+Same script against the deployed merge (new default URL, 60 s client timeout, worker `CALC_TIMEOUT_MS` 45 s).
+
+| Session | Result |
+|---|---|
+| 1. Hybrid (default) | Import 15.0 s, pill `Hybrid · server ready` with the `-5y7p` URL (URL fix confirmed). Headless Chromium's heavy trials were slow enough to trigger probes; each probe hit a 504 or the 60 s client timeout, and the gate re-probed after every recovery, so the optimizer took **205.6 s** (vs 38.6 s browser-only). **Fixed in this follow-up**: a failed heavy probe now counts as slow until the 10 min sample TTL |
+| 2. Server first | Heavy calcs went to `onrender.com/v1/calc` but none returned 200 within 240 s: 504s, 60 s client timeouts, and connection failures while the instance restarted. All fell back to browser WASM with reasons shown |
+| 3. Server first, host blocked | Fallback to browser; optimizer completed locally in **39.1 s** |
+
+**Worker OOM under real optimizer load**: Render `server_failed` with `oomKilled` (512Mi) at 03:16:58 and 03:18:15; memory sample peaked at **466 MB**; instance restarted and rebooted the engine (~30 s) each time. The parity/burst tests in section 4 (peak 392 MB) did not reproduce this; the browser optimizer's trial stream does. Root cause not yet isolated (see KNOWN_ISSUES #9).
