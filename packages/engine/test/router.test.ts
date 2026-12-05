@@ -78,7 +78,7 @@ describe('EngineRouter hybrid routing', () => {
   it('keeps normal calcs local and sends heavy calcs to a healthy remote in auto mode', async () => {
     const local = new FakeLocal();
     const remote = new FakeRemote();
-    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN });
+    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN, latencyGate: false });
     expect(await router.warmRemote()).toBe('ready');
 
     const a = await router.calc('base', {});
@@ -97,7 +97,7 @@ describe('EngineRouter hybrid routing', () => {
       new Promise((res) => {
         release = () => res({ ok: true, pobVersion: '0.23.1', pinCommit: PIN });
       });
-    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN });
+    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN, latencyGate: false });
 
     const first = await router.calc('trial-1', { heavy: true });
     expect(first.engineBackend).toBe('browser-wasm');
@@ -128,7 +128,7 @@ describe('EngineRouter hybrid routing', () => {
     remote.calcImpl = async () => {
       throw new RemoteHttpError('busy', 503, 'busy');
     };
-    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN });
+    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN, latencyGate: false });
     await router.warmRemote();
 
     const res = await router.calc('x', { heavy: true });
@@ -143,7 +143,7 @@ describe('EngineRouter hybrid routing', () => {
     remote.calcImpl = async () => {
       throw new TypeError('fetch failed');
     };
-    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN });
+    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN, latencyGate: false });
     await router.warmRemote();
 
     await router.calc('t1', { heavy: true });
@@ -159,7 +159,7 @@ describe('EngineRouter hybrid routing', () => {
     remote.setConfigImpl = async () => {
       throw new TypeError('fetch failed');
     };
-    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN });
+    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN, latencyGate: false });
     await router.warmRemote();
 
     await router.calc('older', {}); // local
@@ -175,6 +175,71 @@ describe('EngineRouter hybrid routing', () => {
     const router = new EngineRouter({ local, remote, mode: 'browser-wasm' });
     await router.calc('x', { heavy: true, groups: true });
     expect(remote.calls).toEqual([]);
+  });
+});
+
+describe('EngineRouter latency gate (auto mode)', () => {
+  /** Fake clock: each fake calc advances it by that backend's configured duration. */
+  function setup(localMs: number, remoteMs: number, extra: Record<string, unknown> = {}) {
+    let clock = 0;
+    const local = new FakeLocal();
+    const remote = new FakeRemote();
+    const origLocal = local.calc.bind(local);
+    local.calc = async (code: string) => {
+      clock += localMs;
+      return origLocal(code);
+    };
+    remote.calcImpl = async (code) => {
+      clock += remoteMs;
+      return result('remote-wasm', code);
+    };
+    const router = new EngineRouter({ local, remote, mode: 'auto', expectedPinCommit: PIN, now: () => clock, ...extra });
+    return { local, remote, router, advance: (ms: number) => (clock += ms) };
+  }
+  const remoteCalcs = (r: FakeRemote) => r.calls.filter((c) => c.startsWith('calc'));
+
+  it('keeps heavy calcs local when the browser is fast; never probes the remote', async () => {
+    const { remote, router } = setup(900, 9000);
+    await router.warmRemote();
+    for (let i = 0; i < 5; i++) expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('browser-wasm');
+    expect(remoteCalcs(remote)).toEqual([]);
+    expect(router.getStatus().latency).toEqual({ localMs: 900, remoteMs: null });
+  });
+
+  it('probes once when local is slow, then stays local if the remote is slower (Render Free case)', async () => {
+    const { remote, router } = setup(2000, 17000);
+    await router.warmRemote();
+    expect((await router.calc('t1', { heavy: true })).engineBackend).toBe('browser-wasm'); // measure local first
+    expect((await router.calc('t2', { heavy: true })).engineBackend).toBe('remote-wasm'); // one probe
+    for (let i = 3; i < 6; i++) expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('browser-wasm');
+    expect(remoteCalcs(remote)).toEqual(['calc:t2']);
+    expect(router.lastFallbackReason).toMatch(/Kept heavy calcs in the browser: calc worker 17\.0 s\/calc vs browser 2\.0 s/);
+  });
+
+  it('offloads heavy calcs when the remote is clearly faster (slow phone, fast worker)', async () => {
+    const { remote, router } = setup(8000, 1500);
+    await router.warmRemote();
+    await router.calc('t1', { heavy: true });
+    for (let i = 2; i < 6; i++) expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('remote-wasm');
+    expect(remoteCalcs(remote)).toHaveLength(4);
+  });
+
+  it('re-probes a slow remote after the sample TTL', async () => {
+    const { remote, router, advance } = setup(2000, 17000, { remoteSampleTtlMs: 60_000, healthTtlMs: 10 * 60_000 });
+    await router.warmRemote();
+    await router.calc('t1', { heavy: true });
+    await router.calc('t2', { heavy: true }); // probe
+    await router.calc('t3', { heavy: true }); // local
+    advance(61_000);
+    expect((await router.calc('t4', { heavy: true })).engineBackend).toBe('remote-wasm');
+    expect(remoteCalcs(remote)).toEqual(['calc:t2', 'calc:t4']);
+  });
+
+  it('does not gate explicit remote mode', async () => {
+    const { remote, router } = setup(500, 17000, { mode: 'remote' });
+    await router.warmRemote();
+    expect((await router.calc('t1', { heavy: true })).engineBackend).toBe('remote-wasm');
+    expect(remoteCalcs(remote)).toEqual(['calc:t1']);
   });
 });
 

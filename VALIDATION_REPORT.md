@@ -1,19 +1,52 @@
-# Validation Report (v0.3.0 — 2026-12-02)
+# Validation Report (v0.3.1 — 2026-12-05)
 
-All checks below were executed directly against the `POE2-Intelligence` monorepo using real PoB2 v0.23.1 WebAssembly execution (`disco-pob-calc` v0.23.1-1, commit `7d6f530cbdab20389ff8bc6ba97a37ac27f74e41`).
+All numbers come from real PoB2 v0.23.1 WebAssembly execution (`disco-pob-calc` v0.23.1-1, pin `7d6f530cbdab20389ff8bc6ba97a37ac27f74e41`). Provenance of each block is stated.
 
-## 1. Typecheck & Production Build (All 6 Workspaces + Cloudflare Pages Functions)
-- `npx tsc --noEmit --strict --skipLibCheck --target ES2022 --module ESNext --lib ES2022,DOM apps/web/functions/api/trade/leagues.ts apps/web/functions/api/trade/search.ts` — **PASS** (0 TypeScript errors).
-- `npm run build` — **PASS** (`@poe2-intel/core`, `@poe2-intel/engine`, `@poe2-intel/analyzer`, `@poe2-intel/calc-worker`, `@poe2-intel/mcp`, `@poe2-intel/web`). Vite 5.4.21 built `apps/web/dist` in `3.20 s` (`index.html` 0.76 kB, CSS 23.62 kB / 4.85 kB gz, JS 330.44 kB / 99.91 kB gz).
-- `npm run typecheck` — **PASS** (0 TypeScript errors across all 6 workspaces).
+## 1. Verification commands (this branch, run 2026-12-05, Node 22.23.5)
+| Command | Result |
+|---|---|
+| `npm run build:packages` | **PASS** (exit 0) |
+| `npm run typecheck` | **PASS** (exit 0, 0 TypeScript errors, all 6 workspaces) |
+| `npm test` | **PASS** (exit 0, **39 / 39** tests) |
+| `npm run build` | **PASS** (exit 0; Vite 5.4.21, JS 337.38 kB / 102.68 kB gz, built in 1.78 s) |
 
-## 2. Automated Test & Real PoB2 Parity Suite (`npm test` — 16 / 16 PASS)
-| Workspace | Test File | Result | Verified Behaviors |
+The same four commands also passed on unmodified `main` (`a227774`) before any change on this branch (34 / 34 tests).
+
+## 2. Test suite (`npm test` — 39 / 39 PASS)
+| Workspace | Test file | Result | What it proves |
 |---|---|---|---|
-| `@poe2-intel/core` | `test/codec.test.ts` | **4 / 4 PASS** | Decodes Monk & Blood Mage fixtures; lossless XML↔code round-trip; `.txt` extraction & error rejection; lossless `setConfig` XML edit |
-| `@poe2-intel/engine` | `test/engine-parity.test.ts` | **2 / 2 PASS** | Matches PoB2 v0.23.1 desktop oracle across all 3 fixtures (`< 1e-4` rel tol); proves `enemyIsBoss` (`Uber` / `None`) controlled overrides |
-| `@poe2-intel/analyzer` | `test/analyzer-e2e.test.ts` | **3 / 3 PASS** | Beginner & Pro reports + Boss Matrix + Markdown export; Uber Pinnacle Scenario Lab; round-trip verified Recommended PoB2 Code Generator |
-| `@poe2-intel/analyzer` | `test/passive-optimizer.test.ts` | **1 / 1 PASS** | Lossless `<Spec nodes="...">` XML mutation (`editTreeNodesXml`) + real PoB2 WASM ranking of reachable PassiveTree-0.5 nodes with copyable upgraded PoB2 codes |
-| `@poe2-intel/analyzer` | `test/trade-roi.test.ts` | **3 / 3 PASS** | Strict live-rate currency normalization (Divine/Exalted/Chaos); PoE2 clipboard & Trade API item text conversion; real PoB2 WASM slot-swap evaluation (`swapSlotItemXml`), DPS-per-Divine ranking, resist-break constraint warnings, and round-trip verified winner PoB2 share code |
-| `@poe2-intel/calc-worker` | `test/worker.test.ts` | **2 / 2 PASS** | Boots real HTTP worker, enforces Bearer auth (`401`), returns exact `420,111` TotalDPS on `monk-configured`, and proves `EngineRouter` automatic fallback to local WASM when remote is unreachable |
-| `@poe2-intel/mcp` | `test/mcp-server.test.ts` | **1 / 1 PASS** | Spawns compiled stdio MCP binary, verifies all 8 registered tools (including `poe2_evaluate_trade_candidates`), and executes `poe2_audit_build` over real JSON-RPC returning `420.1k` TotalDPS |
+| `@poe2-intel/core` | `test/codec.test.ts` | **6 / 6** | Fixture decode; lossless XML↔code round-trip; `.txt` extraction; lossless `setConfig`; 10 MB inflate cap (zip bomb); truncated codes rejected |
+| `@poe2-intel/engine` | `test/router.test.ts` | **13 / 13** | Hybrid routing, cold-start non-blocking, pin-mismatch refusal, backpressure vs offline fallback, stateful-op local replay, browser-only mode; **latency gate**: fast browser never probes, slow remote probed once then avoided (Render Free case), fast remote gets heavy work, re-probe after TTL, explicit `remote` mode ungated; runtime manifest pin |
+| `@poe2-intel/engine` | `test/engine-parity.test.ts` | **2 / 2** | PoB2 desktop oracle parity on all 3 fixtures (`< 1e-4` rel tol); `enemyIsBoss` overrides |
+| `@poe2-intel/analyzer` | `analyzer-e2e`, `passive-optimizer`, `trade-roi` | **7 / 7** | Reports, Boss Matrix, Scenario Lab, round-trip verified recommended codes, passive ranking, trade ROI |
+| `@poe2-intel/calc-worker` | `test/worker.test.ts` | **10 / 10** | Honest `/health`; Bearer auth; local/remote parity on all fixtures; interleaved-client isolation; 422 groups / bad input / oversize / 404; router fallback; per-IP 429; rate 429 + `Retry-After`; queue 503; timeout → 504 + engine respawn |
+| `@poe2-intel/mcp` | `test/mcp-server.test.ts` | **1 / 1** | Stdio MCP server, 8 tools, `poe2_audit_build` returns 420.1k TotalDPS |
+
+## 3. Docker, 512 MB limit (measured in the PR #1 session; not re-run here)
+| Check | Result |
+|---|---|
+| Parity | monk-configured **420,111**, monk-unconfigured **113,587**, bloodmage-comet **336,761** TotalDPS |
+| Memory | ~**386 MiB** steady with the engine thread's young generation capped at 4 MB |
+| Timeout | calc over `CALC_TIMEOUT_MS` → **504**, engine thread respawns, no OOM kill |
+| Latency | **1.0–1.8 s** per calc (host CPU unthrottled) |
+
+## 4. Render deployment (live, measured 2026-12-05)
+Service `poe2-intelligence-calc-worker-5y7p` (`srv-dc9n5bmk1f9s73ff66pg`), Free plan, Oregon, from Blueprint `exs-dc9n573rjlhs73fj58vg` on `main@a227774`. URL: `https://poe2-intelligence-calc-worker-5y7p.onrender.com`.
+
+| Check | Result |
+|---|---|
+| Build + deploy | Build succeeded in 26 s, deploy `succeeded`; no `server_failed` events, no OOM, app log clean |
+| `GET /health` | `ok:true`, `backend:"node-wasm"`, `pinCommit:"7d6f530c…"`, `pobVersion:"0.23.1"`, `allowGroups:false`, `authRequired:false`; engine boot **30.3–31.0 s** |
+| Parity (`POST /v1/calc`) | monk-configured **420,111.45**, monk-unconfigured **113,586.93**, bloodmage-comet **336,761.25** TotalDPS: exact match to oracle |
+| Latency | full calc **10.9–19.7 s** (Monk ~17.6 s, Blood Mage ~10.9 s); heavy trial (`export:false, autoConfig:false`) **8.3–8.9 s**. Same Monk calc on one local core: **1.93–1.99 s** (~9× faster) |
+| Cause | Render Free `cpu_limit` = **0.15 vCPU**; engine pins it (0.12–0.15 during calcs) |
+| Timeout at 20 s | Monk calcs hit the 20 s `CALC_TIMEOUT_MS` about half the time → **504 `calc_timeout`**, engine respawned (`restarts` 0→3), no OOM. Raised to 45 s on this branch |
+| CORS | Preflight from `https://poe2-intelligence.pages.dev` → **204** with matching `Access-Control-Allow-Origin`, `Vary: Origin`; foreign origin → 204 with **no** ACAO |
+| `groups:true` | **422** `groups_disabled` |
+| Per-IP in-flight | 4 parallel calcs over one HTTP/2 connection → **2×200 + 2×429** `too_many_in_flight` |
+| Queue cap | 8 parallel calcs from rotating source IPs → **6×200 + 2×503** `busy` |
+| Client-IP header | Forged `True-Client-IP` and forged `X-Forwarded-For` values from one source IP were ignored (still 2×200 + 2×429): **Render's edge overwrites `True-Client-IP` with the real client IP**. The `true-client-ip` default is correct and not spoofable |
+| Memory (`get_metrics`) | **313–392 MB** of 512 MB across boot, parity runs, bursts; peak 392 MB, under the 450 MB budget |
+
+## 5. Browser smoke (Playwright, Chromium)
+See section 5 results below.

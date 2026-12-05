@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.1] - 2026-12-05 (Live calc server)
+### Added
+- **Render calc worker is live** at `https://poe2-intelligence-calc-worker-5y7p.onrender.com` via the `render.yaml` Blueprint (Free plan). Verified exact PoB2 parity (420,111 / 113,587 / 336,761 TotalDPS), CORS for pages.dev, 422/429/503/504 admission control, and memory under 450 MB (peak 392 MB of 512).
+- **Latency-gated hybrid routing** (`EngineRouter`, `latencyGate` default on): in Hybrid mode, `heavy` trials go to the server only while its measured heavy-calc time beats the browser's by 20%. The remote is probed once local heavy calcs take ≥ 1.5 s and re-probed every 10 min. `RouterStatus.latency` exposes both EWMAs; the header tooltip explains when work is kept local. Server-first mode is unchanged.
+### Changed
+- `CALC_API_URL` default points at the deployed `-5y7p` URL; saved settings that still hold the old guessed URL are migrated on load.
+- `CALC_TIMEOUT_MS` raised from 20 s to 45 s (Free tier timed out about half of full Monk calcs, each costing a ~30 s engine respawn); web client remote timeout raised to 60 s to sit above it.
+### Verified
+- Render's edge overwrites `True-Client-IP` with the real client IP; forged values do not bypass per-IP limits. The `true-client-ip` default stays.
+
 ## [0.3.0] - 2026-12-02 (Stage 3)
 ### Added
 - **Live Trade Pricing & DPS-per-Divine Upgrade ROI Engine (`packages/analyzer/src/trade-roi.ts`)**: Auto-generates targeted PoE2 trade search queries from Build Auditor bottlenecks, normalizes prices strictly from live Divine/Exalted/Chaos exchange rates, converts PoE2 clipboard & Trade API listings to PoB2 item text, splices candidates into target slots via lossless `swapSlotItemXml` (`@poe2-intel/core`), computes real PoB2 WASM `dpsPerDivine`, `ehpPerDivine`, and `lowestMaxHitDelta`, flags broken resists/attributes/Spirit, and generates round-trip verified PoB2 share codes with Beginner & Pro ROI summaries.
