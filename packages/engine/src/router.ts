@@ -12,7 +12,9 @@ import { RemoteHttpError, type RemoteHealth } from './remote-native.js';
 /**
  * - `browser-wasm`: never use the remote worker.
  * - `auto` (Hybrid): heavy batch calcs (`opts.heavy` / `opts.groups`) go remote when the worker is healthy;
- *   everything else stays local.
+ *   everything else stays local. With the latency gate on (default), `heavy` calcs go remote only while the
+ *   remote is measurably faster than local: a CPU-throttled host (Render Free, 0.15 vCPU) is ~9x slower than
+ *   a desktop browser, so offloading there would make batch runs slower, not faster.
  * - `remote`: every calc goes remote first, local on failure. `remote-native` is the legacy name.
  */
 export type EngineRouteMode = 'browser-wasm' | 'auto' | 'remote' | 'remote-native';
@@ -34,6 +36,22 @@ export interface EngineRouterOptions {
   healthTtlMs?: number;
   /** Timeout for background warm-up probes (Free-tier cold start is 30-60 s). */
   warmTimeoutMs?: number;
+  /** Auto mode: route `heavy` calcs remote only when remote is faster than local. Default true. */
+  latencyGate?: boolean;
+  /** Remote must beat local by this factor (remoteMs < localMs * ratio) to get heavy work. Default 0.8. */
+  remoteWinRatio?: number;
+  /** Probe the remote with a heavy calc only once local heavy calcs take at least this long. Default 1500. */
+  probeMinLocalMs?: number;
+  /** A remote judged too slow is re-probed after this long. Default 10 min. */
+  remoteSampleTtlMs?: number;
+  /** Clock for latency measurement (tests inject a fake). */
+  now?: () => number;
+}
+
+/** Heavy-calc wall times (EWMA, ms) the latency gate compares. */
+export interface RouterLatency {
+  localMs: number | null;
+  remoteMs: number | null;
 }
 
 export interface RouterStatus {
@@ -42,7 +60,12 @@ export interface RouterStatus {
   lastBackend: EngineBackendKind;
   lastFallbackReason: string | null;
   remoteHealth: RemoteHealth | null;
+  latency: RouterLatency;
 }
+
+const EWMA_ALPHA = 0.3;
+const ewma = (prev: number | null, sample: number) => (prev === null ? sample : prev + EWMA_ALPHA * (sample - prev));
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export class EngineRouter implements CalcEngineAdapter {
   private local: CalcEngineAdapter;
@@ -61,6 +84,14 @@ export class EngineRouter implements CalcEngineAdapter {
   private lastCalc: { codeOrXml: string; opts: EngineCalcOptions } | null = null;
   private localHasLastBuild = false;
   public lastFallbackReason: string | null = null;
+  private readonly latencyGate: boolean;
+  private readonly remoteWinRatio: number;
+  private readonly probeMinLocalMs: number;
+  private readonly remoteSampleTtlMs: number;
+  private readonly now: () => number;
+  private localHeavyMs: number | null = null;
+  private remoteHeavyMs: number | null = null;
+  private remoteSampledAt = 0;
 
   constructor(options: EngineRouterOptions) {
     this.local = options.local;
@@ -70,6 +101,11 @@ export class EngineRouter implements CalcEngineAdapter {
     this.expectedPinCommit = options.expectedPinCommit;
     this.healthTtlMs = options.healthTtlMs ?? 5 * 60_000;
     this.warmTimeoutMs = options.warmTimeoutMs ?? 90_000;
+    this.latencyGate = options.latencyGate ?? true;
+    this.remoteWinRatio = options.remoteWinRatio ?? 0.8;
+    this.probeMinLocalMs = options.probeMinLocalMs ?? 1500;
+    this.remoteSampleTtlMs = options.remoteSampleTtlMs ?? 10 * 60_000;
+    this.now = options.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   }
 
   get kind(): EngineBackendKind {
@@ -83,6 +119,7 @@ export class EngineRouter implements CalcEngineAdapter {
       lastBackend: this.activeKind,
       lastFallbackReason: this.lastFallbackReason,
       remoteHealth: this.remoteHealth,
+      latency: { localMs: this.localHeavyMs, remoteMs: this.remoteHeavyMs },
     };
   }
 
@@ -109,6 +146,8 @@ export class EngineRouter implements CalcEngineAdapter {
       this.remoteHealthyAt = 0;
       this.remoteHealth = null;
       this.warming = null;
+      this.remoteHeavyMs = null;
+      this.remoteSampledAt = 0;
     }
     if (opts.mode !== undefined) this.mode = opts.mode;
     this.lastFallbackReason = null;
@@ -166,13 +205,29 @@ export class EngineRouter implements CalcEngineAdapter {
     if (!this.remote || this.mode === 'browser-wasm' || this.remoteStatus === 'pin-mismatch') return false;
     const wantsRemote = this.remoteMode || Boolean(opts.heavy || opts.groups);
     if (!wantsRemote) return false;
-    if (this.remoteFresh()) return true;
+    if (this.remoteFresh()) return this.remoteMode || opts.groups ? true : this.remoteWinsLatency();
     if (this.remoteMode && this.remoteStatus !== 'offline') {
       // Server-first: wait for the probe (bounded by warmTimeoutMs) instead of silently going local.
       return (await this.warmRemote()) === 'ready';
     }
     // Hybrid (or recently offline): don't block the user on a cold start; compute locally and wake it.
     void this.warmRemote();
+    return false;
+  }
+
+  /** Latency gate for auto-mode heavy calcs: measure local first, probe remote only if local is slow. */
+  private remoteWinsLatency(): boolean {
+    if (!this.latencyGate) return true;
+    const local = this.localHeavyMs;
+    if (local === null || local < this.probeMinLocalMs) return false;
+    const remote = this.remoteHeavyMs;
+    if (remote === null || this.now() - this.remoteSampledAt > this.remoteSampleTtlMs) return true; // probe
+    if (remote < local * this.remoteWinRatio) return true;
+    const note = `Kept heavy calcs in the browser: calc worker ${secs(remote)}/calc vs browser ${secs(local)}.`;
+    if (this.lastFallbackReason !== note) {
+      this.lastFallbackReason = note;
+      this.emit();
+    }
     return false;
   }
 
@@ -214,7 +269,12 @@ export class EngineRouter implements CalcEngineAdapter {
     this.lastCalc = { codeOrXml, opts };
     if (this.remote && (await this.shouldUseRemote(opts))) {
       try {
+        const t0 = this.now();
         const res = await this.remote.calc(codeOrXml, opts);
+        if (opts.heavy) {
+          this.remoteHeavyMs = ewma(this.remoteHeavyMs, this.now() - t0);
+          this.remoteSampledAt = this.now();
+        }
         this.activeKind = this.remote.kind;
         this.remoteHealthyAt = Date.now();
         this.localHasLastBuild = false;
@@ -224,7 +284,9 @@ export class EngineRouter implements CalcEngineAdapter {
         this.noteRemoteFailure(e, 'calc');
       }
     }
+    const t0 = this.now();
     const res = await this.local.calc(codeOrXml, opts);
+    if (opts.heavy) this.localHeavyMs = ewma(this.localHeavyMs, this.now() - t0);
     this.activeKind = this.local.kind;
     this.localHasLastBuild = true;
     this.emit();

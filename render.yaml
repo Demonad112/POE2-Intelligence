@@ -31,8 +31,10 @@ services:
         value: "2"
       - key: RATE_PER_MIN
         value: "60"
+      # Free tier is 0.15 vCPU: a full Monk calc takes ~17.6 s there (1.9 s on one desktop core).
+      # 20 s timed out about half the time, and each timeout costs a ~30 s engine respawn.
       - key: CALC_TIMEOUT_MS
-        value: "20000"
+        value: "45000"
       - key: HEAP_RECYCLE_BYTES
         value: "419430400"
       # WORKER_API_TOKEN intentionally unset: the public site cannot keep a token secret.

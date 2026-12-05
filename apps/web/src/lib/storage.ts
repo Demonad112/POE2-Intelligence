@@ -83,6 +83,8 @@ export interface EngineSettings {
 }
 
 const ENGINE_SETTINGS_KEY = 'poe2_intelligence_engine_settings_v1';
+/** Pre-deploy guess at the Render URL; it never served. Saved settings pointing at it get the real default. */
+const STALE_DEFAULT_ENDPOINTS = new Set(['https://poe2-intelligence-calc-worker.onrender.com']);
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = { mode: 'auto', endpoint: CALC_API_URL, token: '' };
 
@@ -93,9 +95,10 @@ export function loadEngineSettings(): EngineSettings {
     const p = JSON.parse(raw);
     const mode: EngineSettings['mode'] =
       p.mode === 'remote' || p.mode === 'remote-native' ? 'remote' : p.mode === 'browser-wasm' ? 'browser-wasm' : 'auto';
+    const saved = String(p.endpoint ?? '').trim().replace(/\/+$/, '');
     return {
       mode,
-      endpoint: String(p.endpoint ?? '').trim() || CALC_API_URL,
+      endpoint: saved && !STALE_DEFAULT_ENDPOINTS.has(saved) ? saved : CALC_API_URL,
       token: String(p.token ?? ''),
     };
   } catch {

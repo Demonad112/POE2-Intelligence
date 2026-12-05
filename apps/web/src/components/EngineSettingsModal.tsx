@@ -117,7 +117,7 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
                   type="url"
                   value={endpoint}
                   onChange={(e) => setEndpoint(e.target.value)}
-                  placeholder="https://poe2-intelligence-calc-worker.onrender.com"
+                  placeholder="https://poe2-intelligence-calc-worker-5y7p.onrender.com"
                   className="mt-1 w-full rounded-lg border border-graphite-700 bg-graphite-950 px-3 py-2 font-mono text-xs text-slate-200"
                 />
               </div>

@@ -47,7 +47,7 @@ type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'passives' | 'tra
 
 function makeRemote(settings: EngineSettings): RemoteNativeEngine | null {
   return settings.endpoint && settings.mode !== 'browser-wasm'
-    ? new RemoteNativeEngine({ endpoint: settings.endpoint, token: settings.token })
+    ? new RemoteNativeEngine({ endpoint: settings.endpoint, token: settings.token, timeoutMs: 60_000 })
     : null;
 }
 
