@@ -235,6 +235,25 @@ describe('EngineRouter latency gate (auto mode)', () => {
     expect(remoteCalcs(remote)).toEqual(['calc:t2', 'calc:t4']);
   });
 
+  it('treats a failed heavy probe as slow: no retry until the sample TTL', async () => {
+    const { remote, router, advance } = setup(2000, 1000, { remoteSampleTtlMs: 60_000 });
+    let fail = true;
+    remote.calcImpl = async (code) => {
+      if (fail) throw new TypeError('Remote calc worker timed out after 60000ms');
+      return result('remote-wasm', code);
+    };
+    await router.warmRemote();
+    await router.calc('t1', { heavy: true }); // local sample
+    expect((await router.calc('t2', { heavy: true })).engineBackend).toBe('browser-wasm'); // probe fails -> local
+    await router.warmRemote(); // health recovers
+    for (let i = 3; i < 6; i++) expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('browser-wasm');
+    expect(remoteCalcs(remote)).toEqual(['calc:t2']);
+    expect(router.lastFallbackReason).toMatch(/failed its last probe/);
+    fail = false;
+    advance(61_000);
+    expect((await router.calc('t6', { heavy: true })).engineBackend).toBe('remote-wasm');
+  });
+
   it('does not gate explicit remote mode', async () => {
     const { remote, router } = setup(500, 17000, { mode: 'remote' });
     await router.warmRemote();

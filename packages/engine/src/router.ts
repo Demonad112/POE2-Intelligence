@@ -223,7 +223,9 @@ export class EngineRouter implements CalcEngineAdapter {
     const remote = this.remoteHeavyMs;
     if (remote === null || this.now() - this.remoteSampledAt > this.remoteSampleTtlMs) return true; // probe
     if (remote < local * this.remoteWinRatio) return true;
-    const note = `Kept heavy calcs in the browser: calc worker ${secs(remote)}/calc vs browser ${secs(local)}.`;
+    const note = Number.isFinite(remote)
+      ? `Kept heavy calcs in the browser: calc worker ${secs(remote)}/calc vs browser ${secs(local)}.`
+      : `Kept heavy calcs in the browser: calc worker failed its last probe; retrying in ${Math.round(this.remoteSampleTtlMs / 60_000)} min.`;
     if (this.lastFallbackReason !== note) {
       this.lastFallbackReason = note;
       this.emit();
@@ -282,6 +284,12 @@ export class EngineRouter implements CalcEngineAdapter {
         return res;
       } catch (e: any) {
         this.noteRemoteFailure(e, 'calc');
+        // A failed or timed-out heavy probe counts as "slower than local" until the sample expires,
+        // so Hybrid mode does not keep paying a full timeout per trial against a struggling worker.
+        if (opts.heavy && !this.remoteMode && !(e instanceof RemoteHttpError && e.isBackpressure)) {
+          this.remoteHeavyMs = Number.POSITIVE_INFINITY;
+          this.remoteSampledAt = this.now();
+        }
       }
     }
     const t0 = this.now();

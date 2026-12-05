@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.2] - 2026-12-05
+### Fixed
+- Hybrid latency gate: a failed or timed-out heavy probe now counts as slower than local until the sample TTL, instead of re-probing after every health recovery (post-merge smoke measured 205.6 s optimizer runs from repeated probes; fix covered by unit test, not yet re-smoked).
+### Verified
+- Post-merge production smoke recorded in VALIDATION_REPORT §6; worker OOM under optimizer load logged as KNOWN_ISSUES #9.
+
 ## [0.3.1] - 2026-12-05 (Live calc server)
 ### Added
 - **Render calc worker is live** at `https://poe2-intelligence-calc-worker-5y7p.onrender.com` via the `render.yaml` Blueprint (Free plan). Verified exact PoB2 parity (420,111 / 113,587 / 336,761 TotalDPS), CORS for pages.dev, 422/429/503/504 admission control, and memory under 450 MB (peak 392 MB of 512).
