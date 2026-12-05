@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import type { EngineInitInfo } from '@poe2-intel/engine';
 import type { EngineJob, ThreadMessage } from './engine-thread.js';
@@ -18,9 +19,46 @@ export interface EngineHostOptions {
   timeoutMs: number;
   /** Respawn the thread between jobs once WASM memory grows past this. */
   heapRecycleBytes: number;
+  /** Refuse WASM memory growth past this (0 = uncapped). See engine-thread.ts. */
+  wasmMaxBytes?: number;
+  /** Respawn the thread before a job when anonymous process memory is above this (0 = off). */
+  memRecycleBytes?: number;
   bootTimeoutMs?: number;
   /** Override the thread entry (tests). */
   threadUrl?: URL;
+  /** Log one `[mem]` JSON line per job and around every respawn (MEM_LOG=1). */
+  memLog?: boolean;
+}
+
+const MB = 1048576;
+const mb = (n: number) => Math.round(n / MB);
+
+/**
+ * Anonymous resident memory of the whole process (all threads), in bytes: `RssAnon` from /proc/self/status.
+ * This is what a container memory limit actually charges and what the OOM killer acts on. Plain RSS also
+ * counts file-backed pages (the node binary, ~50 MB) that the kernel can drop, so it overstates pressure.
+ * Falls back to RSS where /proc is unavailable.
+ */
+export function anonMemoryBytes(): number {
+  try {
+    const m = /^RssAnon:\s+(\d+)\s+kB/m.exec(readFileSync('/proc/self/status', 'utf8'));
+    if (m) return Number(m[1]) * 1024;
+  } catch {
+    /* not Linux */
+  }
+  return process.memoryUsage().rss;
+}
+
+/** Process-wide memory (all threads share one address space) in MB. */
+export function processMemory(): { anon: number; rss: number; heapUsed: number; external: number; arrayBuffers: number } {
+  const m = process.memoryUsage();
+  return {
+    anon: mb(anonMemoryBytes()),
+    rss: mb(m.rss),
+    heapUsed: mb(m.heapUsed),
+    external: mb(m.external),
+    arrayBuffers: mb(m.arrayBuffers),
+  };
 }
 
 interface Pending {
@@ -44,8 +82,17 @@ export class EngineHost {
   restarts = 0;
   lastRestartReason: string | null = null;
   lastHeapBytes = 0;
+  lastJsHeapBytes = 0;
+  growRefusals = 0;
 
   constructor(private readonly opts: EngineHostOptions) {}
+
+  private logMem(event: string, extra: Record<string, unknown> = {}): void {
+    if (!this.opts.memLog) return;
+    console.log(
+      `[mem] ${JSON.stringify({ event, ...processMemory(), wasm: mb(this.lastHeapBytes), threadHeap: mb(this.lastJsHeapBytes), growRefusals: this.growRefusals, restarts: this.restarts, ...extra })}`
+    );
+  }
 
   private get threadUrl(): URL {
     return this.opts.threadUrl ?? new URL('./engine-thread.js', import.meta.url);
@@ -64,7 +111,7 @@ export class EngineHost {
 
   private spawn(): Promise<void> {
     const worker = new Worker(this.threadUrl, {
-      workerData: { runtimeDir: this.opts.runtimeDir },
+      workerData: { runtimeDir: this.opts.runtimeDir, wasmMaxBytes: this.opts.wasmMaxBytes ?? 0 },
       // The JS heap stays tiny (the engine lives in WASM linear memory + MEMFS buffers), so cap
       // V8's young generation to keep the thread's overhead low on 512 MB instances.
       resourceLimits: { maxYoungGenerationSizeMb: 4 },
@@ -115,10 +162,16 @@ export class EngineHost {
     this.pending = null;
     clearTimeout(p.timer);
     this.lastHeapBytes = msg.heapBytes;
+    this.lastJsHeapBytes = msg.jsHeapBytes;
+    this.growRefusals = msg.growRefusals;
+    this.logMem('job', { id: msg.id, ok: msg.ok, ...(msg.ok ? {} : { error: msg.error.slice(0, 120) }) });
     if (msg.ok) p.resolve(msg.result);
     else p.reject(new EngineJobError(msg.error, msg.errorKind === 'decode' ? 'decode_error' : 'engine_error'));
-    if (msg.heapBytes > this.opts.heapRecycleBytes) {
-      this.respawn(`heap ${Math.round(msg.heapBytes / 1048576)} MB > recycle threshold`);
+    if (!msg.ok && msg.errorKind === 'oom') {
+      // Lua raised "not enough memory" under the cap: its state may be inconsistent, so start clean.
+      this.respawn('engine out of memory under WASM cap');
+    } else if (msg.heapBytes > this.opts.heapRecycleBytes) {
+      this.respawn(`heap ${mb(msg.heapBytes)} MB > recycle threshold`);
     }
   }
 
@@ -133,10 +186,14 @@ export class EngineHost {
     if (this.closed) return;
     this.restarts += 1;
     this.lastRestartReason = reason;
+    this.logMem('respawn-start', { reason });
     const old = this.worker;
     this.worker = null; // detach first so its exit event is ignored
     this.info = null;
-    const next = (old ? old.terminate().catch(() => 0) : Promise.resolve(0)).then(() => this.spawn());
+    const next = (old ? old.terminate().catch(() => 0) : Promise.resolve(0))
+      .then(() => this.logMem('terminated', { reason }))
+      .then(() => this.spawn())
+      .then(() => this.logMem('respawned', { reason }));
     this.ready = next;
     next.catch((e) => {
       console.error('[calc-worker] engine respawn failed:', e?.message ?? e);
@@ -153,6 +210,15 @@ export class EngineHost {
       await this.ready.catch((e) => {
         throw new EngineJobError(`PoB2 engine unavailable: ${e?.message ?? e}`, 'engine_unavailable');
       });
+    }
+    // Check before the job too: the job about to run is what would push a high process over the limit.
+    const memLimit = this.opts.memRecycleBytes ?? 0;
+    if (memLimit > 0 && this.worker) {
+      const anon = anonMemoryBytes();
+      if (anon > memLimit) {
+        this.respawn(`memory ${mb(anon)} MB > ${mb(memLimit)} MB before job`);
+        await this.ready;
+      }
     }
     const worker = this.worker;
     if (!worker) throw new EngineJobError('PoB2 engine unavailable.', 'engine_unavailable');
