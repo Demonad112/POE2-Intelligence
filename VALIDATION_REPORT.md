@@ -48,5 +48,13 @@ Service `poe2-intelligence-calc-worker-5y7p` (`srv-dc9n5bmk1f9s73ff66pg`), Free 
 | Client-IP header | Forged `True-Client-IP` and forged `X-Forwarded-For` values from one source IP were ignored (still 2×200 + 2×429): **Render's edge overwrites `True-Client-IP` with the real client IP**. The `true-client-ip` default is correct and not spoofable |
 | Memory (`get_metrics`) | **313–392 MB** of 512 MB across boot, parity runs, bursts; peak 392 MB, under the 450 MB budget |
 
-## 5. Browser smoke (Playwright, Chromium)
-See section 5 results below.
+## 5. Browser smoke (Playwright, Chromium, headless)
+Run 2026-12-05 against production `https://poe2-intelligence.pages.dev/`, which still served **pre-merge `main@a227774`** (old default worker URL, 30 s client timeout; worker still at `CALC_TIMEOUT_MS` 20 s). Sample: Monk — Storm Wave (Unconfigured), then Passive Optimizer → Find Best Next Passives.
+
+| Session | Result |
+|---|---|
+| 1. Hybrid (default settings) | Old default URL (no `-5y7p`) unreachable → pill `Hybrid · server offline → browser`; import 15.4 s, full optimizer completed in browser in **38.6 s**. Confirms why the URL/stale-endpoint fix in this PR is needed |
+| 2. Server first, endpoint = `-5y7p` | Heavy calcs **did go to `onrender.com/v1/calc`**: first returned **504** `calc_timeout` (20 s server limit), the rest aborted by the old 30 s client timeout; every one fell back to browser WASM with an explicit reason in the pill tooltip. Fixed on this branch (server 45 s, client 60 s); re-check after deploy |
+| 3. Server first, `onrender.com` blocked | Requests `ERR_BLOCKED_BY_CLIENT` → `server offline → browser`; optimizer completed locally in **34.5 s** |
+
+Note: `vite preview` cannot run this smoke (see KNOWN_ISSUES #8); the PR's Pages preview origin is not in the worker's CORS allowlist, so remote routing can only be exercised from the production origin.
