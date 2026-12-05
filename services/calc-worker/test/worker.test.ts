@@ -205,3 +205,44 @@ describe('@poe2-intel/calc-worker: runaway calc recovery', () => {
     expect(ready).toBe(true);
   }, 60_000);
 });
+
+describe('@poe2-intel/calc-worker: WASM memory cap (512 MB instances)', () => {
+  let w: Awaited<ReturnType<typeof boot>>;
+  let local: NodeWasmEngine;
+  const CAP = 280 * 1024 * 1024;
+
+  beforeAll(async () => {
+    // Uncapped reference engine in this process; the worker thread is capped well below the 443-531 MB
+    // an uncapped autoConfig:'apply' calc grows to.
+    // memRecycleBytes off: this test process also hosts the uncapped reference engine, so its memory is
+    // not the worker's alone.
+    w = await boot({ wasmMaxBytes: CAP, memRecycleBytes: 0 });
+    local = new NodeWasmEngine({ runtimeDir: RUNTIME_DIR });
+    await local.init();
+  }, 90_000);
+
+  afterAll(async () => {
+    await w?.close();
+  });
+
+  it('keeps WASM under the cap on autoConfig:"apply" trials with results identical to uncapped PoB2', async () => {
+    for (const name of ['monk-unconfigured', 'monk-configured', 'bloodmage-comet']) {
+      for (const autoConfig of ['apply', false] as const) {
+        const opts = { autoConfig, export: false };
+        const r = await post(w.baseUrl, '/v1/calc', { codeOrXml: fixture(name), opts });
+        expect(r.status, `${name} ${autoConfig}`).toBe(200);
+        const remote = await r.json();
+        const ref = await local.calc(fixture(name), opts);
+        for (const stat of ['TotalDPS', 'CombinedDPS', 'TotalEHP', 'Life', 'EnergyShield']) {
+          expect(remote.snapshot.stats[stat], `${name}.${autoConfig}.${stat}`).toBe(ref.snapshot.stats[stat]);
+        }
+      }
+    }
+    const h = await (await fetch(`${w.baseUrl}/health`)).json();
+    expect(h.memory.wasm).toBeLessThanOrEqual(280);
+    expect(h.memory.growRefusals).toBeGreaterThan(0);
+    expect(h.restarts).toBe(0);
+    // The uncapped reference grew past the cap doing the same work: the cap is what kept the worker small.
+    expect(local.heapBytes()).toBeGreaterThan(CAP);
+  }, 180_000);
+});

@@ -119,7 +119,7 @@ export const App: React.FC = () => {
     setEngineSettings(next);
     saveEngineSettings(next);
     routerRef.current?.configure({ remote: makeRemote(next), mode: next.mode });
-    void routerRef.current?.warmRemote();
+    void routerRef.current?.warmRemote(undefined, { force: true });
   };
 
   const handleImport = async (rawInput: string, label?: string) => {
