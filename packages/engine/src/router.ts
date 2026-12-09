@@ -21,6 +21,15 @@ export type EngineRouteMode = 'browser-wasm' | 'auto' | 'remote' | 'remote-nativ
 
 export type RemoteStatus = 'none' | 'waking' | 'ready' | 'offline' | 'pin-mismatch';
 
+/**
+ * How `auto` (Hybrid) mode uses the remote.
+ * - `latency`: heavy calcs go remote only while the remote is measurably faster (latency gate).
+ * - `browser-first`: everything runs locally; the remote is used only after the local engine has crashed or
+ *   run out of memory (a `fatal` error), and is not even probed until then. For capable devices, where a
+ *   CPU-throttled worker can never win.
+ */
+export type AutoPolicy = 'latency' | 'browser-first';
+
 /** Remote adapter the router can health-probe (RemoteNativeEngine satisfies this). */
 export interface ProbeableRemote extends CalcEngineAdapter {
   health(timeoutMs?: number): Promise<RemoteHealth>;
@@ -36,6 +45,8 @@ export interface EngineRouterOptions {
   healthTtlMs?: number;
   /** Timeout for background warm-up probes (Free-tier cold start is 30-60 s). */
   warmTimeoutMs?: number;
+  /** Auto-mode policy. Default `latency`. */
+  autoPolicy?: AutoPolicy;
   /** Auto mode: route `heavy` calcs remote only when remote is faster than local. Default true. */
   latencyGate?: boolean;
   /** Remote must beat local by this factor (remoteMs < localMs * ratio) to get heavy work. Default 0.8. */
@@ -44,7 +55,11 @@ export interface EngineRouterOptions {
   probeMinLocalMs?: number;
   /** A remote judged too slow is re-probed after this long. Default 10 min. */
   remoteSampleTtlMs?: number;
-  /** Clock for latency measurement (tests inject a fake). */
+  /** After a failed health probe, wait this long before probing again; doubles per failure. Default 30 s. */
+  warmBackoffMs?: number;
+  /** Upper bound for the health-probe backoff. Default 5 min. */
+  warmBackoffMaxMs?: number;
+  /** Clock for latency measurement and probe backoff (tests inject a fake). */
   now?: () => number;
 }
 
@@ -56,11 +71,21 @@ export interface RouterLatency {
 
 export interface RouterStatus {
   mode: EngineRouteMode;
+  autoPolicy: AutoPolicy;
+  /** The local engine crashed or ran out of memory this session; heavy work now prefers the remote. */
+  localStruggling: boolean;
   remote: RemoteStatus;
   lastBackend: EngineBackendKind;
   lastFallbackReason: string | null;
   remoteHealth: RemoteHealth | null;
   latency: RouterLatency;
+}
+
+/** Local failures that a remote retry can fix: a WASM crash / OOM (pob-calc kind 'fatal'), not a bad build. */
+function isFatalLocalError(e: any): boolean {
+  if (e?.kind === 'fatal') return true;
+  if (e?.kind === 'decode' || e?.kind === 'engine') return false;
+  return e instanceof RangeError || /out of memory|memory access out of bounds|Aborted\(|WebAssembly/i.test(String(e?.message ?? ''));
 }
 
 const EWMA_ALPHA = 0.3;
@@ -92,6 +117,12 @@ export class EngineRouter implements CalcEngineAdapter {
   private localHeavyMs: number | null = null;
   private remoteHeavyMs: number | null = null;
   private remoteSampledAt = 0;
+  private readonly warmBackoffMs: number;
+  private readonly warmBackoffMaxMs: number;
+  private warmFailures = 0;
+  private nextWarmAt = 0;
+  private autoPolicy: AutoPolicy;
+  private localStruggling = false;
 
   constructor(options: EngineRouterOptions) {
     this.local = options.local;
@@ -101,10 +132,13 @@ export class EngineRouter implements CalcEngineAdapter {
     this.expectedPinCommit = options.expectedPinCommit;
     this.healthTtlMs = options.healthTtlMs ?? 5 * 60_000;
     this.warmTimeoutMs = options.warmTimeoutMs ?? 90_000;
+    this.autoPolicy = options.autoPolicy ?? 'latency';
     this.latencyGate = options.latencyGate ?? true;
     this.remoteWinRatio = options.remoteWinRatio ?? 0.8;
     this.probeMinLocalMs = options.probeMinLocalMs ?? 1500;
     this.remoteSampleTtlMs = options.remoteSampleTtlMs ?? 10 * 60_000;
+    this.warmBackoffMs = options.warmBackoffMs ?? 30_000;
+    this.warmBackoffMaxMs = options.warmBackoffMaxMs ?? 5 * 60_000;
     this.now = options.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   }
 
@@ -115,6 +149,8 @@ export class EngineRouter implements CalcEngineAdapter {
   getStatus(): RouterStatus {
     return {
       mode: this.mode,
+      autoPolicy: this.autoPolicy,
+      localStruggling: this.localStruggling,
       remote: this.remote ? this.remoteStatus : 'none',
       lastBackend: this.activeKind,
       lastFallbackReason: this.lastFallbackReason,
@@ -139,7 +175,7 @@ export class EngineRouter implements CalcEngineAdapter {
     }
   }
 
-  configure(opts: { remote?: ProbeableRemote | null; mode?: EngineRouteMode }): void {
+  configure(opts: { remote?: ProbeableRemote | null; mode?: EngineRouteMode; autoPolicy?: AutoPolicy }): void {
     if (opts.remote !== undefined) {
       this.remote = opts.remote;
       this.remoteStatus = 'none';
@@ -148,8 +184,11 @@ export class EngineRouter implements CalcEngineAdapter {
       this.warming = null;
       this.remoteHeavyMs = null;
       this.remoteSampledAt = 0;
+      this.warmFailures = 0;
+      this.nextWarmAt = 0;
     }
     if (opts.mode !== undefined) this.mode = opts.mode;
+    if (opts.autoPolicy !== undefined) this.autoPolicy = opts.autoPolicy;
     this.lastFallbackReason = null;
     this.emit();
   }
@@ -158,19 +197,35 @@ export class EngineRouter implements CalcEngineAdapter {
     return this.mode === 'remote' || this.mode === 'remote-native';
   }
 
+  /** Browser-first Hybrid with a healthy local engine: the remote is not needed, so never probe or wake it. */
+  private get remoteDormant(): boolean {
+    return this.mode === 'auto' && this.autoPolicy === 'browser-first' && !this.localStruggling;
+  }
+
   private remoteFresh(): boolean {
     return this.remoteStatus === 'ready' && Date.now() - this.remoteHealthyAt < this.healthTtlMs;
   }
 
+  /** Number of consecutive failed health probes and when the next probe is allowed (router clock). */
+  getWarmBackoff(): { failures: number; nextProbeInMs: number } {
+    return { failures: this.warmFailures, nextProbeInMs: Math.max(0, this.nextWarmAt - this.now()) };
+  }
+
   /**
    * Probe the remote worker in the background. Safe to call repeatedly; concurrent calls share one probe.
+   * After a failed probe, further probes back off exponentially (30 s, 60 s, ... capped at 5 min) so an
+   * offline worker is not hit with a /health request per trial; `force` skips the wait (explicit user action).
    * Resolves with the resulting status and never rejects.
    */
-  warmRemote(timeoutMs = this.warmTimeoutMs): Promise<RemoteStatus> {
+  warmRemote(timeoutMs = this.warmTimeoutMs, opts: { force?: boolean } = {}): Promise<RemoteStatus> {
     const remote = this.remote;
     if (!remote || this.mode === 'browser-wasm') return Promise.resolve('none');
+    if (this.remoteDormant && !opts.force) return Promise.resolve(this.remoteStatus);
     if (this.remoteStatus === 'pin-mismatch') return Promise.resolve('pin-mismatch');
     if (this.warming) return this.warming;
+    if (!opts.force && this.remoteStatus === 'offline' && this.now() < this.nextWarmAt) {
+      return Promise.resolve('offline');
+    }
     this.remoteStatus = 'waking';
     this.emit();
     this.warming = remote
@@ -185,12 +240,17 @@ export class EngineRouter implements CalcEngineAdapter {
           this.remoteStatus = 'ready';
           this.remoteHealthyAt = Date.now();
         }
+        this.warmFailures = 0;
+        this.nextWarmAt = 0;
         return this.remoteStatus;
       })
       .catch((e: any) => {
         if (remote !== this.remote) return this.remoteStatus;
         this.remoteStatus = 'offline';
-        this.lastFallbackReason = `Remote worker unavailable (${e?.message ?? 'unreachable'}); using browser WASM.`;
+        this.warmFailures += 1;
+        const waitMs = Math.min(this.warmBackoffMaxMs, this.warmBackoffMs * 2 ** (this.warmFailures - 1));
+        this.nextWarmAt = this.now() + waitMs;
+        this.lastFallbackReason = `Remote worker unavailable (${e?.message ?? 'unreachable'}); using browser WASM. Next check in ${secs(waitMs)}.`;
         return this.remoteStatus;
       })
       .finally(() => {
@@ -203,9 +263,15 @@ export class EngineRouter implements CalcEngineAdapter {
   /** Decide whether this calc should go remote. May start a background warm-up as a side effect. */
   private async shouldUseRemote(opts: EngineCalcOptions): Promise<boolean> {
     if (!this.remote || this.mode === 'browser-wasm' || this.remoteStatus === 'pin-mismatch') return false;
+    if (this.remoteDormant) return false;
     const wantsRemote = this.remoteMode || Boolean(opts.heavy || opts.groups);
     if (!wantsRemote) return false;
-    if (this.remoteFresh()) return this.remoteMode || opts.groups ? true : this.remoteWinsLatency();
+    if (this.remoteFresh()) {
+      if (this.remoteMode || opts.groups) return true;
+      // Browser-first after a local crash/OOM: memory, not speed, is the problem, so skip the latency gate.
+      if (this.autoPolicy === 'browser-first') return true;
+      return this.remoteWinsLatency();
+    }
     if (this.remoteMode && this.remoteStatus !== 'offline') {
       // Server-first: wait for the probe (bounded by warmTimeoutMs) instead of silently going local.
       return (await this.warmRemote()) === 'ready';
@@ -293,12 +359,48 @@ export class EngineRouter implements CalcEngineAdapter {
       }
     }
     const t0 = this.now();
-    const res = await this.local.calc(codeOrXml, opts);
+    let res: CalcResult;
+    try {
+      res = await this.local.calc(codeOrXml, opts);
+    } catch (e: any) {
+      const retried = await this.retryRemoteAfterLocalFailure(e, codeOrXml, opts);
+      if (retried) return retried;
+      throw e;
+    }
     if (opts.heavy) this.localHeavyMs = ewma(this.localHeavyMs, this.now() - t0);
     this.activeKind = this.local.kind;
     this.localHasLastBuild = true;
     this.emit();
     return res;
+  }
+
+  /**
+   * The local engine crashed or ran out of memory (low-RAM phone): retry this calc on the remote, and from now
+   * on let heavy work prefer the remote. Returns null when there is no usable remote; the caller rethrows.
+   */
+  private async retryRemoteAfterLocalFailure(
+    e: any,
+    codeOrXml: string,
+    opts: EngineCalcOptions
+  ): Promise<CalcResult | null> {
+    if (!this.remote || this.mode === 'browser-wasm' || !isFatalLocalError(e)) return null;
+    const firstFailure = !this.localStruggling;
+    this.localStruggling = true;
+    if (firstFailure) this.nextWarmAt = 0; // a probe is now worth making even inside an earlier backoff
+    const status = this.remoteFresh() ? 'ready' : await this.warmRemote(undefined, { force: firstFailure });
+    if (status !== 'ready') return null;
+    try {
+      const res = await this.remote.calc(codeOrXml, opts);
+      this.activeKind = this.remote.kind;
+      this.remoteHealthyAt = Date.now();
+      this.localHasLastBuild = false;
+      this.lastFallbackReason = `Browser engine ran out of memory or crashed (${e?.message ?? 'fatal'}); this calc ran on the calc worker.`;
+      this.emit();
+      return res;
+    } catch (re: any) {
+      this.noteRemoteFailure(re, 'calc');
+      return null;
+    }
   }
 
   /** Stateful ops follow whichever backend ran the last calc; a local fallback first reloads that build locally. */

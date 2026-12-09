@@ -262,6 +262,129 @@ describe('EngineRouter latency gate (auto mode)', () => {
   });
 });
 
+describe('EngineRouter health-probe backoff', () => {
+  function offlineSetup(mode: 'auto' | 'remote' = 'auto') {
+    let clock = 0;
+    const local = new FakeLocal();
+    const remote = new FakeRemote();
+    remote.healthImpl = async () => {
+      throw new TypeError('fetch failed');
+    };
+    const router = new EngineRouter({ local, remote, mode, expectedPinCommit: PIN, now: () => clock });
+    const probes = () => remote.calls.filter((c) => c === 'health').length;
+    return { local, remote, router, probes, advance: (ms: number) => (clock += ms) };
+  }
+
+  it('probes an offline remote once per backoff window, not once per trial', async () => {
+    const { router, probes, advance } = offlineSetup();
+    await router.warmRemote();
+    for (let i = 0; i < 12; i++) {
+      expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('browser-wasm');
+      await router.warmRemote();
+    }
+    expect(probes()).toBe(1);
+    expect(router.getWarmBackoff()).toEqual({ failures: 1, nextProbeInMs: 30_000 });
+    expect(router.lastFallbackReason).toMatch(/Next check in 30\.0 s/);
+    advance(30_000);
+    await router.calc('t-late', { heavy: true });
+    await router.warmRemote();
+    expect(probes()).toBe(2);
+    expect(router.getWarmBackoff().nextProbeInMs).toBe(60_000);
+  });
+
+  it('doubles up to the 5 min cap, and a successful probe resets it', async () => {
+    const { remote, router, probes, advance } = offlineSetup();
+    const waits: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      await router.warmRemote();
+      const { nextProbeInMs } = router.getWarmBackoff();
+      waits.push(nextProbeInMs);
+      advance(nextProbeInMs);
+    }
+    expect(waits).toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
+    remote.healthImpl = async () => ({ ok: true, pobVersion: '0.23.1', pinCommit: PIN });
+    expect(await router.warmRemote()).toBe('ready');
+    expect(router.getWarmBackoff()).toEqual({ failures: 0, nextProbeInMs: 0 });
+    expect(probes()).toBe(7);
+  });
+
+  it('server-first mode also backs off; force and configure() bypass the wait', async () => {
+    const { remote, router, probes } = offlineSetup('remote');
+    for (let i = 0; i < 5; i++) expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('browser-wasm');
+    expect(probes()).toBe(1);
+    await router.warmRemote(undefined, { force: true });
+    expect(probes()).toBe(2);
+    router.configure({ remote });
+    await router.warmRemote();
+    expect(probes()).toBe(3);
+  });
+});
+
+describe('EngineRouter browser-first Hybrid', () => {
+  const fatal = () => Object.assign(new Error('Aborted(OOM)'), { kind: 'fatal' });
+
+  it('never probes, wakes or uses the remote while the browser engine is healthy', async () => {
+    const local = new FakeLocal();
+    const remote = new FakeRemote();
+    const router = new EngineRouter({ local, remote, mode: 'auto', autoPolicy: 'browser-first', expectedPinCommit: PIN });
+    await router.init();
+    await router.warmRemote();
+    for (let i = 0; i < 5; i++) expect((await router.calc(`t${i}`, { heavy: true })).engineBackend).toBe('browser-wasm');
+    expect((await router.calc('g', { groups: true })).engineBackend).toBe('browser-wasm');
+    expect(remote.calls).toEqual([]);
+    expect(router.getStatus()).toMatchObject({ autoPolicy: 'browser-first', localStruggling: false, remote: 'none' });
+    // An explicit user action (saving settings) may still probe.
+    expect(await router.warmRemote(undefined, { force: true })).toBe('ready');
+  });
+
+  it('retries a calc on the remote after a local OOM, then prefers the remote for heavy work', async () => {
+    const local = new FakeLocal();
+    const remote = new FakeRemote();
+    let oom = true;
+    const origCalc = local.calc.bind(local);
+    local.calc = async (code: string) => {
+      if (oom) throw fatal();
+      return origCalc(code);
+    };
+    const router = new EngineRouter({ local, remote, mode: 'auto', autoPolicy: 'browser-first', expectedPinCommit: PIN });
+    const first = await router.calc('big', { heavy: true });
+    expect(first.engineBackend).toBe('remote-wasm');
+    expect(router.getStatus().localStruggling).toBe(true);
+    expect(router.lastFallbackReason).toMatch(/ran out of memory or crashed/);
+    oom = false;
+    // Heavy work skips the latency gate now: memory, not speed, is the constraint on this device.
+    expect((await router.calc('t2', { heavy: true })).engineBackend).toBe('remote-wasm');
+    // Light calcs still try the browser first.
+    expect((await router.calc('light')).engineBackend).toBe('browser-wasm');
+  });
+
+  it('rethrows bad-build errors without touching the remote', async () => {
+    const local = new FakeLocal();
+    const remote = new FakeRemote();
+    local.calc = async () => {
+      throw Object.assign(new Error('not a PoB2 code'), { kind: 'decode' });
+    };
+    const router = new EngineRouter({ local, remote, mode: 'auto', autoPolicy: 'browser-first', expectedPinCommit: PIN });
+    await expect(router.calc('junk', { heavy: true })).rejects.toThrow(/not a PoB2 code/);
+    expect(remote.calls).toEqual([]);
+    expect(router.getStatus().localStruggling).toBe(false);
+  });
+
+  it('rethrows the local error when the remote is down too', async () => {
+    const local = new FakeLocal();
+    const remote = new FakeRemote();
+    remote.healthImpl = async () => {
+      throw new TypeError('fetch failed');
+    };
+    local.calc = async () => {
+      throw fatal();
+    };
+    const router = new EngineRouter({ local, remote, mode: 'auto', autoPolicy: 'browser-first', expectedPinCommit: PIN });
+    await expect(router.calc('big', { heavy: true })).rejects.toThrow(/Aborted/);
+    expect(router.getStatus().remote).toBe('offline');
+  });
+});
+
 describe('PINNED_POB2', () => {
   it('matches the vendored runtime manifest', async () => {
     const { readFileSync } = await import('node:fs');

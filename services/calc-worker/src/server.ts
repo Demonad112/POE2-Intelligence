@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EngineCalcOptions, EngineSetConfigOptions } from '@poe2-intel/engine';
-import { EngineHost, EngineJobError } from './engine-host.js';
+import { EngineHost, EngineJobError, processMemory } from './engine-host.js';
 import type { EngineJob, ReplayState } from './engine-thread.js';
 
 export interface CalcWorkerConfig {
@@ -19,6 +19,10 @@ export interface CalcWorkerConfig {
   ratePerMin?: number;
   calcTimeoutMs?: number;
   heapRecycleBytes?: number;
+  /** Cap on WASM linear memory per engine thread (bytes; 0 = uncapped). Default 320 MB. */
+  wasmMaxBytes?: number;
+  /** Respawn the engine before a job when anonymous process memory exceeds this (bytes; 0 = off). Default 460 MB. */
+  memRecycleBytes?: number;
   /** groups:true needs ~531 MB of WASM memory; keep false on 512 MB instances. */
   allowGroups?: boolean;
   /** Request header holding the real client IP behind the platform proxy. */
@@ -334,7 +338,10 @@ export async function createCalcWorkerServer(config: CalcWorkerConfig = {}): Pro
     runtimeDir,
     timeoutMs: config.calcTimeoutMs ?? envNum('CALC_TIMEOUT_MS', 20_000),
     heapRecycleBytes: config.heapRecycleBytes ?? envNum('HEAP_RECYCLE_BYTES', 400 * 1024 * 1024),
+    wasmMaxBytes: config.wasmMaxBytes ?? envNum('WASM_MAX_BYTES', 320 * 1024 * 1024),
+    memRecycleBytes: config.memRecycleBytes ?? envNum('MEM_RECYCLE_BYTES', 460 * 1024 * 1024),
     threadUrl: config.threadUrl,
+    memLog: envBool('MEM_LOG', false),
   });
   const info = await host.start();
   const startedAt = Date.now();
@@ -385,6 +392,8 @@ export async function createCalcWorkerServer(config: CalcWorkerConfig = {}): Pro
           allowGroups,
           authRequired: Boolean(apiToken),
           restarts: host.restarts,
+          lastRestartReason: host.lastRestartReason,
+          memory: { ...processMemory(), wasm: Math.round(host.lastHeapBytes / 1048576), growRefusals: host.growRefusals },
           uptimeS: Math.round((Date.now() - startedAt) / 1000),
         },
         corsOrigin
