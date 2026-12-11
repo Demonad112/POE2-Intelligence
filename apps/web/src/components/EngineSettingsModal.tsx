@@ -69,7 +69,7 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
         </div>
 
         <p className="mt-1.5 text-xs text-slate-400">
-          Browser WASM runs 100% locally with zero server required. In Hybrid mode, batch jobs (passive optimizer, recommender, trade ROI sweeps) run on the Render calc-worker, which runs the same pinned PoB2 WASM. If the worker is asleep, busy or unreachable, calculations run in your browser instead.
+          Browser WASM runs 100% locally with zero server required. In Hybrid mode, calculations run in your browser and the Render calc-worker (the same pinned PoB2 WASM) stays on standby: it is woken only if your browser runs out of memory or the engine crashes. On devices with under 4 GB of memory, heavy batch jobs (passive optimizer, recommender, trade ROI sweeps) may go to the worker while it is faster. If the worker is asleep, busy or unreachable, calculations stay in your browser.
         </p>
 
         {fallbackReason && (
@@ -86,7 +86,7 @@ export const EngineSettingsModal: React.FC<EngineSettingsModalProps> = ({
             {(
               [
                 ['browser-wasm', 'Local WASM', 'Default, offline'],
-                ['auto', 'Hybrid', 'Server for batch jobs'],
+                ['auto', 'Hybrid', 'Server as backup'],
                 ['remote', 'Server First', 'Fallback to WASM'],
               ] as const
             ).map(([id, title, sub]) => (

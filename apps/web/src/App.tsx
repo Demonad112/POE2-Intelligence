@@ -22,6 +22,7 @@ import {
   EngineRouter,
   PINNED_POB2,
   RemoteNativeEngine,
+  type AutoPolicy,
   type EngineProgress,
   type RouterStatus,
 } from '@poe2-intel/engine';
@@ -45,6 +46,17 @@ import {
 
 type TabId = 'import' | 'overview' | 'auditor' | 'inspector' | 'passives' | 'trade' | 'scenarios' | 'recommender' | 'library';
 
+/**
+ * Routing this device can actually use. No WebAssembly: everything goes to the server. Otherwise Hybrid is
+ * browser-first (server only after a local out-of-memory or crash), except on devices reporting under 4 GB,
+ * where the latency gate may send heavy batches to the server.
+ */
+function effectiveRouting(settings: EngineSettings): { settings: EngineSettings; autoPolicy: AutoPolicy } {
+  if (typeof WebAssembly === 'undefined') return { settings: { ...settings, mode: 'remote' }, autoPolicy: 'latency' };
+  const deviceMemory = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined;
+  return { settings, autoPolicy: deviceMemory !== undefined && deviceMemory < 4 ? 'latency' : 'browser-first' };
+}
+
 function makeRemote(settings: EngineSettings): RemoteNativeEngine | null {
   return settings.endpoint && settings.mode !== 'browser-wasm'
     ? new RemoteNativeEngine({ endpoint: settings.endpoint, token: settings.token, timeoutMs: 60_000 })
@@ -64,11 +76,17 @@ function describeEngine(settings: EngineSettings, status: RouterStatus): { label
     offline: ['server offline → browser', 'text-rose-300'],
     'pin-mismatch': ['server pin mismatch → browser', 'text-rose-300'],
   };
-  const [state, tone] = server[status.remote];
+  // Browser-first Hybrid never probes the server until the browser engine fails, so "no server" would mislead.
+  const standby = settings.mode === 'auto' && status.autoPolicy === 'browser-first' && !status.localStruggling && status.remote === 'none';
+  const [state, tone] = standby ? ['server on standby', 'text-slate-400'] : server[status.remote];
   const modeLabel = settings.mode === 'auto' ? 'Hybrid' : 'Server first';
   return {
     label: `${modeLabel} · ${state} · last calc: ${ran}`,
-    title: status.lastFallbackReason ?? `Calc worker: ${settings.endpoint}`,
+    title:
+      status.lastFallbackReason ??
+      (standby
+        ? 'Calculations run in your browser. The server is used only if your browser runs out of memory.'
+        : `Calc worker: ${settings.endpoint}`),
     tone,
   };
 }
@@ -80,10 +98,12 @@ export const App: React.FC = () => {
   const routerRef = useRef<EngineRouter | null>(null);
   if (!routerRef.current) {
     const local = new BrowserWasmEngine({ baseUrl: '/pob-calc/' });
+    const routing = effectiveRouting(engineSettings);
     routerRef.current = new EngineRouter({
       local,
-      remote: makeRemote(engineSettings),
-      mode: engineSettings.mode,
+      remote: makeRemote(routing.settings),
+      mode: routing.settings.mode,
+      autoPolicy: routing.autoPolicy,
       expectedPinCommit: PINNED_POB2.commit,
     });
   }
@@ -118,7 +138,8 @@ export const App: React.FC = () => {
   const handleSaveEngineSettings = (next: EngineSettings) => {
     setEngineSettings(next);
     saveEngineSettings(next);
-    routerRef.current?.configure({ remote: makeRemote(next), mode: next.mode });
+    const routing = effectiveRouting(next);
+    routerRef.current?.configure({ remote: makeRemote(routing.settings), mode: routing.settings.mode, autoPolicy: routing.autoPolicy });
     void routerRef.current?.warmRemote(undefined, { force: true });
   };
 
@@ -182,7 +203,7 @@ export const App: React.FC = () => {
     { id: 'library', label: 'Library & Diff', icon: <FolderArchive className="h-3.5 w-3.5" /> },
   ];
 
-  const engineBadge = describeEngine(engineSettings, routerStatus);
+  const engineBadge = describeEngine(effectiveRouting(engineSettings).settings, routerStatus);
 
   return (
     <div className="min-h-screen bg-graphite-950 text-slate-100">
