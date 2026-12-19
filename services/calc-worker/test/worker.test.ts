@@ -14,6 +14,10 @@ const fixture = (name: string) => readFileSync(resolve(FIXTURES, `${name}.code.t
 
 async function boot(config: CalcWorkerConfig) {
   const worker = await createCalcWorkerServer({ runtimeDir: RUNTIME_DIR, allowedOrigins: ['*'], ...config });
+  // The reference NodeWasmEngine runs on this test's main thread, so a calc blocks the event loop for
+  // several seconds between requests. With Node's default 5 s keepAliveTimeout the server can close the idle
+  // keep-alive socket just as fetch reuses it, which fails the next request with ECONNRESET.
+  worker.server.keepAliveTimeout = 120_000;
   await new Promise<void>((res) => worker.server.listen(0, '127.0.0.1', () => res()));
   const addr = worker.server.address() as AddressInfo;
   return { ...worker, baseUrl: `http://127.0.0.1:${addr.port}` };
